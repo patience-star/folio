@@ -96,3 +96,20 @@ export interface AISettings {
 export type ReviewRating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
 
 export type MainTab = 'inbox' | 'review' | 'settings';
+
+export type FontPresetId = 'wenkai' | 'serif' | 'xiaowei' | 'sans';
+
+export type FontScale = 'normal' | 'large' | 'xlarge';
+
+export interface TypographySettings {
+  fontPreset: FontPresetId;
+  fontScale: FontScale;
+}
+
+export interface QAMessage {
+  id: string;
+  itemId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+}

@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { AISettings, AITemplate, Flashcard, StudyItem, StudyOutput } from '../types';
+import type { AISettings, AITemplate, Flashcard, QAMessage, StudyItem, StudyOutput } from '../types';
 import { DEFAULT_TEMPLATES } from '../data/defaultTemplates';
 import { DEMO_FLASHCARDS, DEMO_ITEMS, DEMO_OUTPUTS } from '../data/demoSeed';
 
@@ -8,6 +8,7 @@ class FolioDatabase extends Dexie {
   outputs!: Table<StudyOutput, string>;
   flashcards!: Table<Flashcard, string>;
   templates!: Table<AITemplate, string>;
+  qaMessages!: Table<QAMessage, string>;
 
   constructor() {
     super('FolioDB');
@@ -16,6 +17,13 @@ class FolioDatabase extends Dexie {
       outputs: 'id, itemId, templateId, format, createdAt',
       flashcards: 'id, itemId, nextReviewAt, createdAt',
       templates: 'id, isBuiltIn, createdAt',
+    });
+    this.version(2).stores({
+      items: 'id, status, sourceType, starred, createdAt, updatedAt, *tags',
+      outputs: 'id, itemId, templateId, format, createdAt',
+      flashcards: 'id, itemId, nextReviewAt, createdAt',
+      templates: 'id, isBuiltIn, createdAt',
+      qaMessages: 'id, itemId, createdAt',
     });
   }
 }
@@ -50,13 +58,11 @@ export function saveAISettings(settings: AISettings): void {
 }
 
 export async function initializeDatabase(): Promise<void> {
-  // Always ensure built-in templates exist
   const existingTemplates = await db.templates.count();
   if (existingTemplates === 0) {
     await db.templates.bulkPut(DEFAULT_TEMPLATES);
   }
 
-  // Seed curated Demo Mode items only on first launch
   const alreadySeeded = localStorage.getItem(SEEDED_KEY);
   if (!alreadySeeded) {
     const itemCount = await db.items.count();
@@ -81,37 +87,41 @@ export async function resetDemoData(): Promise<void> {
 }
 
 export async function deleteItemCascade(itemId: string): Promise<void> {
-  await db.transaction('rw', db.items, db.outputs, db.flashcards, async () => {
+  await db.transaction('rw', db.items, db.outputs, db.flashcards, db.qaMessages, async () => {
     await db.items.delete(itemId);
     await db.outputs.where('itemId').equals(itemId).delete();
     await db.flashcards.where('itemId').equals(itemId).delete();
+    await db.qaMessages.where('itemId').equals(itemId).delete();
   });
 }
 
 export interface FolioBackupPayload {
-  version: 1;
+  version: 2;
   exportedAt: string;
   items: StudyItem[];
   outputs: StudyOutput[];
   flashcards: Flashcard[];
   templates: AITemplate[];
+  qaMessages: QAMessage[];
 }
 
 export async function exportFullBackupJson(): Promise<string> {
-  const [items, outputs, flashcards, templates] = await Promise.all([
+  const [items, outputs, flashcards, templates, qaMessages] = await Promise.all([
     db.items.toArray(),
     db.outputs.toArray(),
     db.flashcards.toArray(),
     db.templates.toArray(),
+    db.qaMessages.toArray(),
   ]);
 
   const payload: FolioBackupPayload = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     items,
     outputs,
     flashcards,
     templates,
+    qaMessages,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -122,11 +132,12 @@ export async function importFullBackupJson(rawJson: string): Promise<{ items: nu
     throw new Error('备份文件格式无效：缺少 items 数据');
   }
 
-  await db.transaction('rw', db.items, db.outputs, db.flashcards, db.templates, async () => {
+  await db.transaction('rw', db.items, db.outputs, db.flashcards, db.templates, db.qaMessages, async () => {
     if (parsed.items?.length) await db.items.bulkPut(parsed.items);
     if (parsed.outputs?.length) await db.outputs.bulkPut(parsed.outputs);
     if (parsed.flashcards?.length) await db.flashcards.bulkPut(parsed.flashcards);
     if (parsed.templates?.length) await db.templates.bulkPut(parsed.templates);
+    if (parsed.qaMessages?.length) await db.qaMessages.bulkPut(parsed.qaMessages);
   });
 
   return {

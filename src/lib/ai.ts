@@ -4,7 +4,9 @@ import type {
   AITemplate,
   ChecklistEntry,
   OutputFormat,
+  QAMessage,
   StudyItem,
+  StudyOutput,
   TermEntry,
 } from '../types';
 import { dataUrlToBase64 } from './media';
@@ -566,3 +568,159 @@ function buildTransformerDemoResult(template: AITemplate): AIOrganizeResult {
 
   return { tags, markdown, usedProvider: '免 Key 演示模式' };
 }
+
+/* ============================================================================
+ * 5. Contextual AI Tutor Q&A ("不懂随时问 AI")
+ * ========================================================================== */
+
+function buildStudyContextSummary(item: StudyItem, outputs: StudyOutput[]): string {
+  const sections: string[] = [`【当前学习资料标题】\n${item.title}`];
+  if (item.sourceUrl) {
+    sections.push(`【来源链接】\n${item.sourceUrl}`);
+  }
+  if (item.rawContent.trim()) {
+    sections.push(`【原始资料】\n${item.rawContent.trim().slice(0, 6000)}`);
+  }
+  const mdOut = outputs.find((o) => o.format === 'markdown' && o.markdown);
+  if (mdOut?.markdown) {
+    sections.push(`【已整理笔记】\n${mdOut.markdown.slice(0, 3000)}`);
+  }
+  return sections.join('\n\n');
+}
+
+export async function askItemQuestion(
+  item: StudyItem,
+  outputs: StudyOutput[],
+  history: QAMessage[],
+  question: string,
+  settings: AISettings
+): Promise<string> {
+  if (settings.provider === 'demo') {
+    return runDemoQA(item, question);
+  }
+
+  const systemPrompt =
+    '你是 Folio（折页）的随身 AI 学习助教。请紧密结合用户当前正在阅读的学习资料回答他的疑问：讲解通俗直观、重点突出、一步步拆解难点；遇到数学公式、算法复杂度或科学符号时，使用规范 LaTeX（行内 $...$，独立公式 $$...$$）。尽量精炼，控制在 3~5 段内。';
+  const contextText = buildStudyContextSummary(item, outputs);
+  const recentHistory = history.slice(-6);
+
+  if (settings.provider === 'gemini') {
+    if (!settings.geminiApiKey.trim()) {
+      throw new Error('请先在「设置」中填写你的 Gemini API Key，或切换回免 Key 演示模式。');
+    }
+
+    const ai = new GoogleGenAI({ apiKey: settings.geminiApiKey.trim() });
+    const model = settings.geminiModel.trim() || 'gemini-4-hydrogen';
+
+    const transcript = recentHistory
+      .map((m) => `${m.role === 'user' ? '用户提问' : '助教回答'}：${m.content}`)
+      .join('\n\n');
+
+    const promptText = [
+      contextText,
+      transcript ? `【此前对话】\n${transcript}` : '',
+      `【用户的新问题】\n${question}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const inputBlocks: Array<Record<string, unknown>> = [{ type: 'text', text: promptText }];
+    if (item.sourceType === 'image' && item.mediaDataUrl) {
+      inputBlocks.push({
+        type: 'image',
+        mime_type: item.mediaMimeType || 'image/jpeg',
+        data: dataUrlToBase64(item.mediaDataUrl),
+      });
+    } else if (item.sourceType === 'pdf' && item.mediaDataUrl) {
+      inputBlocks.push({
+        type: 'document',
+        mime_type: 'application/pdf',
+        data: dataUrlToBase64(item.mediaDataUrl),
+      });
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const interaction = await (ai.interactions as any).create({
+      model,
+      system_instruction: systemPrompt,
+      input: inputBlocks,
+    });
+
+    const answer = String(interaction?.output_text ?? '').trim();
+    if (!answer) throw new Error('Gemini 暂未返回解答，请稍后再试。');
+    return answer;
+  }
+
+  if (!settings.openaiApiKey.trim()) {
+    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key，或切换回免 Key 演示模式。');
+  }
+
+  const baseUrl = (settings.openaiBaseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const model = settings.openaiModel.trim() || 'gpt-4o-mini';
+
+  const messages: Array<Record<string, unknown>> = [
+    { role: 'system', content: `${systemPrompt}\n\n以下是用户的当前学习资料上下文：\n${contextText}` },
+    ...recentHistory.map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: question },
+  ];
+
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.openaiApiKey.trim()}`,
+    },
+    body: JSON.stringify({ model, temperature: 0.4, messages }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`提问失败（HTTP ${response.status}）：${errText.slice(0, 160) || response.statusText}`);
+  }
+
+  const data = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const answer = data.choices?.[0]?.message?.content?.trim() ?? '';
+  if (!answer) throw new Error('模型返回为空，请重试。');
+  return answer;
+}
+
+async function runDemoQA(item: StudyItem, question: string): Promise<string> {
+  await new Promise((r) => setTimeout(r, 550));
+  const q = question.toLowerCase();
+  const text = `${item.title} ${item.rawContent}`;
+  const isTransformer = /transformer|attention|自注意力/i.test(text);
+  const isMemory = /遗忘|回忆|间隔|sm-2/i.test(text);
+
+  if (/考考|测验|出.*题|quiz/.test(q)) {
+    if (isTransformer) {
+      return `### 随堂小测验\n\n假设你把缩放点积注意力中的 $\\frac{1}{\\sqrt{d_k}}$ 删掉，并且把隐藏层维度从 $d_k = 16$ 扩大到 $d_k = 1024$。请问在反向传播训练时，**最先会出现什么异常现象？为什么？**\n\n> 先在心里想 10 秒再回复我你的答案；也可以点下方「存为复习闪卡」以后反复自测！`;
+    }
+    if (isMemory) {
+      return `### 随堂小测验\n\n小明为了准备期末考试，把同一章重点用荧光笔反复读了 $5$ 遍，感觉非常眼熟；小红只读了 $1$ 遍，然后合上书用 $3$ 分钟默写核心框架。一周后谁的留存率更高？用公式 $R(t) = e^{-t/S}$ 里的哪个参数解释？\n\n> 提示：思考「被动眼熟」与「主动提取」对稳定性 $S$ 的影响。`;
+    }
+    return `### 随堂小测验\n\n如果不看「${item.title}」的原文，你能用 **不超过两句话** 向一位完全没接触过这个主题的朋友讲清楚它最核心解决的问题是什么吗？\n\n> 试着直接打字回答我，或者在「设置」填入自己的 API Key 解锁深度追问。`;
+  }
+
+  if (/公式|推导|为什么|d_k|softmax|r\(t\)|数学/.test(q)) {
+    if (isTransformer) {
+      return `### 一步步拆解 $\\frac{1}{\\sqrt{d_k}}$ 的推导\n\n假设查询向量 $q$ 和键向量 $k$ 的每个分量都独立同分布，满足均值为 $0$、方差为 $1$，那么它们的点积：\n\n$$\nq \\cdot k = \\sum_{i=1}^{d_k} q_i k_i\n$$\n\n- **期望**：$\\mathbb{E}[q \\cdot k] = 0$\n- **方差**：$\\operatorname{Var}(q \\cdot k) = \\sum_{i=1}^{d_k} \\operatorname{Var}(q_i k_i) = d_k$\n\n因此随着 $d_k$ 增大，点积标准差会膨胀到 $\\sqrt{d_k}$，导致 $\\operatorname{softmax}$ 输出逼近 $0$ 或 $1$，导数趋近于 $0$（梯度消失）。把它除以 $\\sqrt{d_k}$ 后，方差重新回到 $1$，训练瞬间稳定。`;
+    }
+    if (isMemory) {
+      return `### 拆解遗忘曲线公式 $R(t) = e^{-t / S}$\n\n- **$R(t) \\in (0, 1]$**：经过时间 $t$ 后，你还能成功回忆起这条知识的概率。\n- **$S > 0$（稳定性）**：代表记忆的「抗遗忘能力」。每经历一次成功的**主动回忆**，$S$ 就会显著变大。\n\n例如：若 $S_1 = 2$ 天，过 $2$ 天后留存率降到 $e^{-1} \\approx 36.8\\%$；当你及时复习一次把稳定性提升到 $S_2 = 10$ 天后，同样过 $2$ 天留存率高达 $e^{-0.2} \\approx 81.9\\%$！`;
+    }
+  }
+
+  if (/例子|类比|通俗|白话|怎么理解/.test(q)) {
+    if (isTransformer) {
+      return `### 用「图书馆查资料」秒懂自注意力\n\n- **$Q$（Query）**：你走进图书馆时心里带着的问题，比如「深度学习优化器」。\n- **$K$（Key）**：每本书书脊上的目录标签。\n- **$V$（Value）**：每本书翻开后的真正正文内容。\n\n自注意力做的事情就是拿你的问题 $Q$ 扫一遍所有书脊 $K$，给最相关的书打高分（经 $\\operatorname{softmax}$ 归一化成百分比），最后按分数加权汇总书里的干货 $V$。`;
+    }
+    if (isMemory) {
+      return `### 用「森林里踩小路」理解主动回忆\n\n- **反复划重点**：像坐观光车沿着柏油路看风景，看似轻松，但你并没有在森林里开辟属于自己的路。\n- **主动回忆**：像合上地图自己找路走出森林，虽然第一次很费劲，但每走一次，草丛里的路径就被踩得更宽更清晰——这就是大脑强化提取通道的过程。`;
+    }
+  }
+
+  return `### 关于你的提问：「${question}」\n\n结合《${item.title}》，可以抓住这条主线来理解：\n\n- **核心抓手**：先明确这段内容想解决的矛盾是什么，再去看它提出的机制或公式。\n- **防遗忘小动作**：如果这段解释正好解开了你的疑惑，直接点下方 **「存为复习闪卡」**，系统会自动把它送进你的 SM-2 每日复习队列。\n\n> 💡 当前为「免 Key 演示模式」。在右上角 **设置与模板** 填入你的 Gemini 或 OpenAI 兼容 Key 后，AI 助教会针对你的任意追问、拍照书页和 PDF 给出深度定制解答。`;
+}
+

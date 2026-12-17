@@ -1,25 +1,36 @@
 import React, { useRef, useState } from 'react';
 import {
+  Check,
   Download,
   KeyRound,
   Plus,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
+  Type,
   Upload,
 } from 'lucide-react';
-import type { AIProvider, AISettings, AITemplate, OutputFormat } from '../types';
+import type {
+  AIProvider,
+  AISettings,
+  AITemplate,
+  OutputFormat,
+  TypographySettings,
+} from '../types';
 import {
   exportFullBackupJson,
   importFullBackupJson,
   resetDemoData,
   uid,
 } from '../lib/db';
+import { FONT_PRESETS, FONT_SCALES } from '../lib/typography';
 
 interface SettingsViewProps {
   settings: AISettings;
+  typography: TypographySettings;
   templates: AITemplate[];
   onSaveSettings: (next: AISettings) => void;
+  onChangeTypography: (next: TypographySettings) => void;
   onAddTemplate: (tpl: AITemplate) => Promise<void>;
   onDeleteTemplate: (id: string) => Promise<void>;
   onDataChanged: (toastMessage: string) => Promise<void>;
@@ -27,8 +38,10 @@ interface SettingsViewProps {
 
 export function SettingsView({
   settings,
+  typography,
   templates,
   onSaveSettings,
+  onChangeTypography,
   onAddTemplate,
   onDeleteTemplate,
   onDataChanged,
@@ -124,6 +137,55 @@ export function SettingsView({
         {statusMsg && (
           <div className={`notice-banner ${statusMsg.type}`}>{statusMsg.text}</div>
         )}
+
+        {/* Typography & Font Selection */}
+        <section className="settings-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <h2 className="settings-card-title">
+              <Type size={16} />
+              <span>标题与阅读字体</span>
+            </h2>
+            <div className="scale-pills" role="group" aria-label="正文字号">
+              {FONT_SCALES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`scale-pill ${typography.fontScale === s.id ? 'active' : ''}`}
+                  onClick={() => onChangeTypography({ ...typography, fontScale: s.id })}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="settings-font-grid">
+            {FONT_PRESETS.map((preset) => {
+              const active = typography.fontPreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`font-preset-card ${active ? 'active' : ''}`}
+                  onClick={() => onChangeTypography({ ...typography, fontPreset: preset.id })}
+                >
+                  <div className="font-preset-top">
+                    <span
+                      className="font-preset-sample"
+                      style={{ fontFamily: preset.displayFont, fontWeight: preset.displayWeight }}
+                    >
+                      {preset.sampleTitle}
+                    </span>
+                    {active && <Check size={14} strokeWidth={2.5} />}
+                  </div>
+                  <div className="font-preset-meta">
+                    <strong>{preset.name}</strong> · {preset.tagline}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
         {/* BYOK AI Provider Config */}
         <form className="settings-card" onSubmit={handleSaveAi}>

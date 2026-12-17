@@ -18,10 +18,12 @@ import type {
   AITemplate,
   Flashcard,
   MainTab,
+  QAMessage,
   ReviewRating,
   SourceType,
   StudyItem,
   StudyOutput,
+  TypographySettings,
 } from './types';
 import {
   db,
@@ -31,13 +33,21 @@ import {
   saveAISettings,
   uid,
 } from './lib/db';
-import { organizeWithAI } from './lib/ai';
+import { askItemQuestion, organizeWithAI } from './lib/ai';
 import { calculateSM2 } from './lib/sm2';
+import {
+  applyTypography,
+  FONT_PRESETS,
+  loadTypographySettings,
+  saveTypographySettings,
+} from './lib/typography';
 import { BrandIcon } from './components/BrandIcon';
 import { CaptureModal } from './components/CaptureModal';
 import { ItemDetail } from './components/ItemDetail';
 import { ReviewView } from './components/ReviewView';
 import { SettingsView } from './components/SettingsView';
+import { FontPopover } from './components/FontPopover';
+import { AskAIDrawer } from './components/AskAIDrawer';
 
 type InboxFilter = 'all' | 'inbox' | 'organized' | 'starred';
 
@@ -55,17 +65,23 @@ export function App() {
   const [outputs, setOutputs] = useState<StudyOutput[]>([]);
   const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
   const [templates, setTemplates] = useState<AITemplate[]>([]);
+  const [qaMessages, setQaMessages] = useState<QAMessage[]>([]);
   const [settings, setSettings] = useState<AISettings>(() => loadAISettings());
+  const [typography, setTypography] = useState<TypographySettings>(() => loadTypographySettings());
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [fontMenuOpen, setFontMenuOpen] = useState(false);
+  const [qaOpen, setQaOpen] = useState(false);
 
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [organizingTemplateId, setOrganizingTemplateId] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [askingQA, setAskingQA] = useState(false);
+  const [qaError, setQaError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -76,17 +92,23 @@ export function App() {
     }, 2600);
   }, []);
 
+  useEffect(() => {
+    applyTypography(typography);
+  }, [typography]);
+
   const refreshAll = useCallback(async () => {
-    const [allItems, allOutputs, allCards, allTemplates] = await Promise.all([
+    const [allItems, allOutputs, allCards, allTemplates, allQA] = await Promise.all([
       db.items.orderBy('updatedAt').reverse().toArray(),
       db.outputs.toArray(),
       db.flashcards.toArray(),
       db.templates.orderBy('createdAt').toArray(),
+      db.qaMessages.orderBy('createdAt').toArray(),
     ]);
     setItems(allItems);
     setOutputs(allOutputs);
     setFlashcards(allCards);
     setTemplates(allTemplates);
+    setQaMessages(allQA);
     setNowMs(Date.now());
     setSelectedItemId((prev) => {
       if (prev && allItems.some((i) => i.id === prev)) return prev;
@@ -152,6 +174,11 @@ export function App() {
   const selectedCards = useMemo(
     () => (selectedItem ? flashcards.filter((c) => c.itemId === selectedItem.id) : []),
     [flashcards, selectedItem]
+  );
+
+  const selectedQAMessages = useMemo(
+    () => (selectedItem ? qaMessages.filter((m) => m.itemId === selectedItem.id) : []),
+    [qaMessages, selectedItem]
   );
 
   const handleRunTemplate = useCallback(
@@ -230,6 +257,72 @@ export function App() {
     [refreshAll, settings, showToast]
   );
 
+  const handleAskQuestion = async (question: string) => {
+    if (!selectedItem) return;
+    setQaError(null);
+    setAskingQA(true);
+
+    const userMsg: QAMessage = {
+      id: uid('qa'),
+      itemId: selectedItem.id,
+      role: 'user',
+      content: question,
+      createdAt: Date.now(),
+    };
+    await db.qaMessages.put(userMsg);
+    await refreshAll();
+
+    try {
+      const answer = await askItemQuestion(
+        selectedItem,
+        selectedOutputs,
+        [...selectedQAMessages, userMsg],
+        question,
+        settings
+      );
+      const assistantMsg: QAMessage = {
+        id: uid('qa'),
+        itemId: selectedItem.id,
+        role: 'assistant',
+        content: answer,
+        createdAt: Date.now(),
+      };
+      await db.qaMessages.put(assistantMsg);
+      await refreshAll();
+    } catch (err) {
+      setQaError(err instanceof Error ? err.message : 'AI 回答失败，请稍后重试');
+    } finally {
+      setAskingQA(false);
+    }
+  };
+
+  const handleClearQA = async () => {
+    if (!selectedItem) return;
+    await db.qaMessages.where('itemId').equals(selectedItem.id).delete();
+    await refreshAll();
+    showToast('已清空本篇问答记录');
+  };
+
+  const handleSaveQAFlashcard = async (question: string, answer: string) => {
+    if (!selectedItem) return;
+    const now = Date.now();
+    const card: Flashcard = {
+      id: uid('card'),
+      itemId: selectedItem.id,
+      itemTitle: selectedItem.title,
+      front: question,
+      back: answer,
+      easeFactor: 2.5,
+      interval: 0,
+      repetitions: 0,
+      nextReviewAt: now - 1000,
+      createdAt: now,
+    };
+    await db.flashcards.put(card);
+    await refreshAll();
+    showToast('已将该问答加入每日复习闪卡');
+  };
+
   const handleSaveNewItem = async (item: StudyItem, immediateTemplateId?: string) => {
     await db.items.put(item);
     await refreshAll();
@@ -255,6 +348,7 @@ export function App() {
   const handleDeleteItem = async (itemId: string) => {
     await deleteItemCascade(itemId);
     setMobileDetailOpen(false);
+    setQaOpen(false);
     await refreshAll();
     showToast('已删除资料');
   };
@@ -291,6 +385,15 @@ export function App() {
   const handleSaveSettings = (next: AISettings) => {
     setSettings(next);
     saveAISettings(next);
+  };
+
+  const handleChangeTypography = (next: TypographySettings) => {
+    setTypography(next);
+    saveTypographySettings(next);
+    const meta = FONT_PRESETS.find((p) => p.id === next.fontPreset);
+    if (meta && next.fontPreset !== typography.fontPreset) {
+      showToast(`已切换字体：${meta.name}`);
+    }
   };
 
   const handleAddTemplate = async (tpl: AITemplate) => {
@@ -373,6 +476,25 @@ export function App() {
           </nav>
 
           <div className="top-bar-right">
+            <div className="font-menu-anchor">
+              <button
+                type="button"
+                className={`aa-btn ${fontMenuOpen ? 'active' : ''}`}
+                onClick={() => setFontMenuOpen((v) => !v)}
+                aria-label="选择阅读字体与字号"
+                title="切换标题与正文字体"
+              >
+                Aa
+              </button>
+              {fontMenuOpen && (
+                <FontPopover
+                  typography={typography}
+                  onChange={handleChangeTypography}
+                  onClose={() => setFontMenuOpen(false)}
+                />
+              )}
+            </div>
+
             <button
               type="button"
               className={`mode-chip desktop-only-chip ${settings.provider !== 'demo' ? 'is-live' : ''}`}
@@ -471,6 +593,7 @@ export function App() {
                           setSelectedItemId(item.id);
                           setMobileDetailOpen(true);
                           setAiError(null);
+                          setQaError(null);
                         }}
                       >
                         <div className="item-card-top">
@@ -525,6 +648,7 @@ export function App() {
                   outputs={selectedOutputs}
                   cards={selectedCards}
                   templates={templates}
+                  qaCount={selectedQAMessages.filter((m) => m.role === 'user').length}
                   organizingTemplateId={organizingTemplateId}
                   aiError={aiError}
                   onBack={() => setMobileDetailOpen(false)}
@@ -533,6 +657,10 @@ export function App() {
                   onRunTemplate={handleRunTemplate}
                   onToggleChecklist={handleToggleChecklist}
                   onJumpToReview={() => setActiveTab('review')}
+                  onOpenQA={() => {
+                    setQaError(null);
+                    setQaOpen(true);
+                  }}
                 />
               ) : (
                 <div className="empty-state">
@@ -562,8 +690,10 @@ export function App() {
         {activeTab === 'settings' && (
           <SettingsView
             settings={settings}
+            typography={typography}
             templates={templates}
             onSaveSettings={handleSaveSettings}
+            onChangeTypography={handleChangeTypography}
             onAddTemplate={handleAddTemplate}
             onDeleteTemplate={handleDeleteTemplate}
             onDataChanged={async (msg) => {
@@ -580,6 +710,21 @@ export function App() {
           templates={templates}
           onClose={() => setCaptureOpen(false)}
           onSave={handleSaveNewItem}
+        />
+      )}
+
+      {/* Contextual AI Tutor Q&A Drawer */}
+      {qaOpen && selectedItem && (
+        <AskAIDrawer
+          item={selectedItem}
+          messages={selectedQAMessages}
+          asking={askingQA}
+          error={qaError}
+          providerLabel={providerChipText}
+          onAsk={handleAskQuestion}
+          onClearHistory={handleClearQA}
+          onSaveAsFlashcard={handleSaveQAFlashcard}
+          onClose={() => setQaOpen(false)}
         />
       )}
 

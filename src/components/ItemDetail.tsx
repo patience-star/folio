@@ -7,6 +7,7 @@ import {
   FileText,
   Layers,
   Loader2,
+  MessageCircleQuestion,
   RotateCcw,
   Sparkles,
   Star,
@@ -21,6 +22,7 @@ interface ItemDetailProps {
   outputs: StudyOutput[];
   cards: Flashcard[];
   templates: AITemplate[];
+  qaCount: number;
   organizingTemplateId: string | null;
   aiError: string | null;
   onBack: () => void;
@@ -29,6 +31,7 @@ interface ItemDetailProps {
   onRunTemplate: (item: StudyItem, template: AITemplate) => Promise<void>;
   onToggleChecklist: (output: StudyOutput, entryId: string) => void;
   onJumpToReview: () => void;
+  onOpenQA: () => void;
 }
 
 export function ItemDetail({
@@ -36,6 +39,7 @@ export function ItemDetail({
   outputs,
   cards,
   templates,
+  qaCount,
   organizingTemplateId,
   aiError,
   onBack,
@@ -44,6 +48,7 @@ export function ItemDetail({
   onRunTemplate,
   onToggleChecklist,
   onJumpToReview,
+  onOpenQA,
 }: ItemDetailProps) {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     templates[0]?.id || 'tpl-structured-notes'
@@ -112,6 +117,16 @@ export function ItemDetail({
         </div>
 
         <div className="detail-topbar-actions">
+          <button
+            type="button"
+            className="ask-ai-pill"
+            onClick={onOpenQA}
+            aria-label="不懂随手问 AI"
+          >
+            <MessageCircleQuestion size={14} />
+            <span>问 AI</span>
+            {qaCount > 0 && <span className="ask-ai-count">{qaCount}</span>}
+          </button>
           <button
             type="button"
             className="icon-btn"
