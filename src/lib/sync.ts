@@ -80,6 +80,12 @@ export function mergeVaultPayloads(
       remote.coachMessages,
       (r) => r.createdAt || 0
     ),
+    annotations: mergeTable(
+      'annotations',
+      local.annotations || [],
+      remote.annotations,
+      (r) => r.updatedAt || 0
+    ),
     tombstones: Array.from(tombstoneMap.values()),
   };
 }

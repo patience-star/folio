@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Share2,
   SlidersHorizontal,
-  Sparkles,
   Sun,
   Trash2,
   Type,
@@ -461,182 +460,202 @@ export function SettingsView({
           </div>
         </section>
 
-        {/* Free / BYOK AI Provider Config */}
+        {/* Slim & Calm AI Configuration */}
         <form className="settings-card" onSubmit={handleSaveAi}>
-          <h2 className="settings-card-title">
-            <KeyRound size={16} />
-            <span>0 元接入 AI 引擎（自带账号 / 免费额度）</span>
-          </h2>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <h2 className="settings-card-title">
+              <KeyRound size={16} />
+              <span>AI 整理方式</span>
+            </h2>
+            <span className="mode-chip">
+              {draft.provider === 'bridge'
+                ? '0 元免配置'
+                : draft.provider === 'demo'
+                  ? '离线模式'
+                  : '直连 API'}
+            </span>
+          </div>
 
-          <p className="settings-desc">
-            浏览器安全机制禁止网页直接读取其他 AI App 的登录 Cookie；为此 Folio 提供两种<strong>完全 0 元</strong>方案：一是直接用你已登录的免费网页 AI 账号<strong>「免费网页桥接」</strong>，二是一键接入支持免费额度的官方 API（如你现有的 GitHub / Google 账号）。
-          </p>
-
-          <div className="segmented is-four" role="tablist" aria-label="AI 引擎模式">
-            {(
-              [
-                ['bridge', '免费网页桥接'],
-                ['openai', '免费/兼容 API'],
-                ['gemini', 'Gemini 官方'],
-                ['demo', '离线基础'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={draft.provider === key}
-                className={`segmented-btn ${draft.provider === key ? 'active' : ''}`}
-                onClick={() => updateProvider(key)}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="segmented" role="tablist" aria-label="AI 整理方式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={draft.provider === 'bridge'}
+              className={`segmented-btn ${draft.provider === 'bridge' ? 'active' : ''}`}
+              onClick={() => updateProvider('bridge')}
+            >
+              免费网页桥接
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={draft.provider === 'openai' || draft.provider === 'gemini'}
+              className={`segmented-btn ${draft.provider === 'openai' || draft.provider === 'gemini' ? 'active' : ''}`}
+              onClick={() => updateProvider(draft.provider === 'gemini' ? 'gemini' : 'openai')}
+            >
+              直连 API
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={draft.provider === 'demo'}
+              className={`segmented-btn ${draft.provider === 'demo' ? 'active' : ''}`}
+              onClick={() => updateProvider('demo')}
+            >
+              纯离线
+            </button>
           </div>
 
           {draft.provider === 'bridge' && (
-            <div className="notice-banner success">
-              <Sparkles size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-              <span>
-                <strong>当前已启用「免费网页桥接」</strong>：点击任意整理模板时，Folio 会把资料与排版指令一键打包到剪贴板，你可以直接粘给你免费登录的 <strong>DeepSeek / 豆包 / Kimi / ChatGPT / Gemini</strong>，再把回答粘回即可自动生成 LaTeX 笔记、待办清单与 SM-2 闪卡。
-              </span>
-            </div>
+            <p className="settings-desc">
+              <strong>零配置、0 花费</strong>：点整理模板自动复制打包好的提示词，粘给你自己免费登录的 DeepSeek / 豆包 / Kimi / ChatGPT / Gemini，再粘回即可自动排版成笔记或闪卡。
+            </p>
           )}
 
           {draft.provider === 'demo' && (
             <p className="settings-desc">
-              当前处于<strong>离线基础模式</strong>（完全不联网，仅做本地按句拆解）。推荐切回 <strong>免费网页桥接</strong> 或点击下方 <strong>0 元 API 预设</strong> 启用完整 AI 能力。
+              不调用任何外部 AI，仅作纯粹的离线手写批注、PDF 阅读与 Markdown/LaTeX 笔记软件使用。
             </p>
           )}
 
-          {/* One-click Free API Presets */}
-          <div className="field-group">
-            <div className="field-label">一键填入 0 元免费 API 预设（自动直连，免手动粘贴）</div>
-            <div className="free-preset-grid">
-              {FREE_API_PRESETS.map((preset) => {
-                const isSelected =
-                  (preset.provider === 'gemini' &&
-                    draft.provider === 'gemini' &&
-                    draft.geminiModel === preset.model) ||
-                  (preset.provider === 'openai' &&
-                    draft.provider === 'openai' &&
-                    draft.openaiBaseUrl === preset.baseUrl);
-                return (
-                  <div
-                    key={preset.id}
-                    className={`free-preset-card ${isSelected ? 'active' : ''}`}
+          {(draft.provider === 'openai' || draft.provider === 'gemini') && (
+            <>
+              <div className="field-group">
+                <label className="field-label" htmlFor="ai-preset-select">
+                  服务商预设（含免费额度选项）
+                </label>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <select
+                    id="ai-preset-select"
+                    className="select-input"
+                    style={{ flex: 1, minWidth: 200 }}
+                    value={
+                      FREE_API_PRESETS.find(
+                        (p) =>
+                          (p.provider === 'gemini' && draft.provider === 'gemini') ||
+                          (p.provider === 'openai' &&
+                            draft.provider === 'openai' &&
+                            draft.openaiBaseUrl === p.baseUrl)
+                      )?.id || 'custom'
+                    }
+                    onChange={(e) => {
+                      const found = FREE_API_PRESETS.find((p) => p.id === e.target.value);
+                      if (found) {
+                        applyFreePreset(found);
+                      } else {
+                        updateProvider('openai');
+                      }
+                    }}
                   >
-                    <div className="free-preset-head">
-                      <strong>{preset.name}</strong>
-                      <span className="free-preset-badge">{preset.badge}</span>
-                    </div>
-                    <p className="free-preset-desc">{preset.description}</p>
-                    <div className="free-preset-actions">
-                      <button
-                        type="button"
-                        className="secondary-btn"
-                        style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
-                        onClick={() => applyFreePreset(preset)}
-                      >
-                        <Check size={12} />
-                        <span>一键填入</span>
-                      </button>
+                    {FREE_API_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}（{p.badge}）
+                      </option>
+                    ))}
+                    <option value="custom">自定义 OpenAI 兼容接口</option>
+                  </select>
+                  {(() => {
+                    const activePreset = FREE_API_PRESETS.find(
+                      (p) =>
+                        (p.provider === 'gemini' && draft.provider === 'gemini') ||
+                        (p.provider === 'openai' &&
+                          draft.provider === 'openai' &&
+                          draft.openaiBaseUrl === p.baseUrl)
+                    );
+                    if (!activePreset) return null;
+                    return (
                       <a
-                        href={preset.signupUrl}
+                        href={activePreset.signupUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="free-preset-link"
+                        style={{ flexShrink: 0 }}
                       >
-                        <span>{preset.signupLabel}</span>
-                        <ExternalLink size={11} />
+                        <span>获取免费 Key</span>
+                        <ExternalLink size={12} />
                       </a>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {draft.provider === 'gemini' ? (
+                <div className="two-col-fields">
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="gemini-key">
+                      Gemini API Key
+                    </label>
+                    <input
+                      id="gemini-key"
+                      type="password"
+                      className="text-input"
+                      placeholder="AIza..."
+                      value={draft.geminiApiKey}
+                      onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
+                    />
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="gemini-model">
+                      模型
+                    </label>
+                    <input
+                      id="gemini-model"
+                      type="text"
+                      className="text-input"
+                      placeholder="gemini-4-hydrogen"
+                      value={draft.geminiModel}
+                      onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="two-col-fields">
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="openai-key">
+                        API Key / Token
+                      </label>
+                      <input
+                        id="openai-key"
+                        type="password"
+                        className="text-input"
+                        placeholder="github_pat_... 或 sk-..."
+                        value={draft.openaiApiKey}
+                        onChange={(e) => setDraft({ ...draft, openaiApiKey: e.target.value })}
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="openai-model">
+                        模型 ID
+                      </label>
+                      <input
+                        id="openai-model"
+                        type="text"
+                        className="text-input"
+                        placeholder="openai/gpt-4o-mini"
+                        value={draft.openaiModel}
+                        onChange={(e) => setDraft({ ...draft, openaiModel: e.target.value })}
+                      />
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="openai-url">
+                      接口地址（Base URL）
+                    </label>
+                    <input
+                      id="openai-url"
+                      type="url"
+                      className="text-input"
+                      placeholder="https://models.github.ai/inference"
+                      value={draft.openaiBaseUrl}
+                      onChange={(e) => setDraft({ ...draft, openaiBaseUrl: e.target.value })}
+                    />
+                  </div>
+                </>
+              )}
 
-          {draft.provider === 'gemini' && (
-            <>
-              <div className="field-group">
-                <label className="field-label" htmlFor="gemini-key">
-                  Gemini API Key（Google AI Studio 免费领取）
-                </label>
-                <input
-                  id="gemini-key"
-                  type="password"
-                  className="text-input"
-                  placeholder="AIza..."
-                  value={draft.geminiApiKey}
-                  onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
-                />
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="gemini-model">
-                  模型名称（原生支持多图、PDF、录音理解）
-                </label>
-                <input
-                  id="gemini-model"
-                  type="text"
-                  className="text-input"
-                  placeholder="gemini-4-hydrogen"
-                  value={draft.geminiModel}
-                  onChange={(e) => setDraft({ ...draft, geminiModel: e.target.value })}
-                />
-              </div>
-              <p className="settings-desc">
-                推荐使用 <code>gemini-4-hydrogen</code> 或 <code>gemini-3.5-flash-lite</code>，原生支持直接看多张书页照片、读 PDF 附件、听录音与解析网页链接。
-              </p>
               <button type="submit" className="primary-btn" style={{ alignSelf: 'flex-start' }}>
-                保存 Gemini 配置
-              </button>
-            </>
-          )}
-
-          {draft.provider === 'openai' && (
-            <>
-              <div className="field-group">
-                <label className="field-label" htmlFor="openai-url">
-                  Base URL（支持 GitHub Models / 智谱 / 硅基流动 / DeepSeek / Ollama）
-                </label>
-                <input
-                  id="openai-url"
-                  type="url"
-                  className="text-input"
-                  placeholder="https://models.github.ai/inference"
-                  value={draft.openaiBaseUrl}
-                  onChange={(e) => setDraft({ ...draft, openaiBaseUrl: e.target.value })}
-                />
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="openai-key">
-                  API Key / GitHub Token
-                </label>
-                <input
-                  id="openai-key"
-                  type="password"
-                  className="text-input"
-                  placeholder="github_pat_... 或 sk-..."
-                  value={draft.openaiApiKey}
-                  onChange={(e) => setDraft({ ...draft, openaiApiKey: e.target.value })}
-                />
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="openai-model">
-                  模型 ID
-                </label>
-                <input
-                  id="openai-model"
-                  type="text"
-                  className="text-input"
-                  placeholder="openai/gpt-4o-mini / glm-4-flash / deepseek-chat"
-                  value={draft.openaiModel}
-                  onChange={(e) => setDraft({ ...draft, openaiModel: e.target.value })}
-                />
-              </div>
-              <button type="submit" className="primary-btn" style={{ alignSelf: 'flex-start' }}>
-                保存接口配置
+                保存 AI 配置
               </button>
             </>
           )}
@@ -853,7 +872,7 @@ export function SettingsView({
             </button>
           </div>
           <div style={{ fontSize: 12, color: 'var(--ink-muted)', paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}>
-            Folio v1.6.0 · MIT Open Source License · 免费 AI 接入 + 100MB 多格式 + 跨软件转发
+            Folio v1.7.0 · MIT Open Source License · PDF/图片预览批注 + 平板笔圈画 + LaTeX 笔记
           </div>
         </section>
       </div>

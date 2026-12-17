@@ -169,6 +169,25 @@ export function MarkdownView({ content }: MarkdownViewProps) {
       continue;
     }
 
+    // Markdown task list items (- [ ] / - [x])
+    const taskMatch = line.match(/^[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if (taskMatch) {
+      flushList(i);
+      const checked = taskMatch[1].toLowerCase() === 'x';
+      blocks.push(
+        <div key={`task-${i}`} className={`latex-task-row ${checked ? 'is-checked' : ''}`}>
+          <span className="latex-task-box" aria-hidden="true">
+            {checked ? '✓' : ''}
+          </span>
+          <span className="latex-task-text">
+            <InlineRichText text={taskMatch[2]} />
+          </span>
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
     // Lists
     const ulMatch = line.match(/^[-*•]\s+(.*)$/);
     if (ulMatch) {
@@ -214,13 +233,13 @@ function MathBlock({ tex }: { tex: string }) {
 
 /**
  * Reusable inline rich text renderer supporting KaTeX ($...$ and \(...\)),
- * bold (**...**), italic (*...*), and inline code (`...`).
+ * highlight markers (==...==), bold (**...**), and inline code (`...`).
  * Used across notes, flashcards, glossary cards, and checklists.
  */
 export function InlineRichText({ text }: { text: string }) {
-  // Tokenize inline math, bold, inline code, and italic cleanly
+  // Tokenize inline math, highlight markers, bold, and inline code cleanly
   const pattern =
-    /(\$\$[^$]+\$\$|\\\[[^\]]+\\\]|\\\([^)]+\\\)|\$(?!\s)([^$\n]+?)(?<!\s)\$|\*\*[^*]+\*\*|`[^`]+`)/g;
+    /(\$\$[^$]+\$\$|\\\[[^\]]+\\\]|\\\([^)]+\\\)|\$(?!\s)([^$\n]+?)(?<!\s)\$|==[^=\n]+==|\*\*[^*]+\*\*|`[^`]+`)/g;
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -270,6 +289,12 @@ export function InlineRichText({ text }: { text: string }) {
           className="latex-inline-math"
           dangerouslySetInnerHTML={{ __html: html }}
         />
+      );
+    } else if (token.startsWith('==') && token.endsWith('==') && token.length > 4) {
+      parts.push(
+        <mark key={key++} className="note-highlight">
+          <InlineRichText text={token.slice(2, -2)} />
+        </mark>
       );
     } else if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
       parts.push(

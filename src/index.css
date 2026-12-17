@@ -3031,6 +3031,605 @@ html[data-theme='dark'] .qa-backdrop {
   word-break: break-all;
 }
 
+/* ============================================================================
+ * v1.7 PDF Preview, Tablet Stylus Ink Annotation & Full Note-Taking Studio
+ * ========================================================================== */
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.new-note-icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.new-note-icon-btn:hover {
+  border-color: var(--ink-primary);
+  background: var(--bg-hover);
+}
+
+.icon-btn.is-active-tool {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+/* Inline Title & Tag Editing */
+.detail-heading.is-editable {
+  cursor: text;
+  border-radius: 8px;
+  transition: background 0.14s ease;
+}
+
+.detail-heading.is-editable:hover {
+  background: var(--bg-subtle);
+}
+
+.detail-heading-input {
+  width: 100%;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  font-size: 27px;
+  line-height: 1.36;
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--ink-primary);
+  border-radius: 10px;
+  padding: 4px 10px;
+  outline: none;
+}
+
+.editorial-tag.is-removable {
+  padding-right: 6px;
+}
+
+.tag-remove-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: var(--radius-full);
+  color: var(--ink-muted);
+  margin-left: 2px;
+}
+
+.tag-remove-x:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.inline-tag-input {
+  width: 110px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--ink-primary);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+/* Collapsible Compact AI Strip */
+.ai-studio-strip.is-compact {
+  padding: 9px 13px;
+  gap: 0;
+}
+
+.ai-studio-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.ai-studio-toggle:hover {
+  color: var(--ink-primary);
+}
+
+/* Output Tabs + Note Mode Toolbar */
+.output-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  padding-bottom: 8px;
+  margin-bottom: 14px;
+}
+
+.output-tabs-bar .output-tabs {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.note-mode-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.note-action-pill {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.14s ease;
+}
+
+.note-action-pill:hover {
+  border-color: var(--ink-primary);
+  color: var(--ink-primary);
+}
+
+.note-action-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--ink-inverse);
+}
+
+.desktop-only-pill {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  .desktop-only-pill {
+    display: inline-flex;
+  }
+}
+
+/* Markdown Highlight Marker & Task List */
+.note-highlight {
+  background: rgba(250, 204, 21, 0.36);
+  color: inherit;
+  padding: 1px 4px;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+html[data-theme='dark'] .note-highlight {
+  background: rgba(250, 204, 21, 0.24);
+  color: #fef08a;
+}
+
+.latex-task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 6px 0;
+  line-height: 1.72;
+}
+
+.latex-task-box {
+  width: 17px;
+  height: 17px;
+  margin-top: 4px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.latex-task-row.is-checked .latex-task-box {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--ink-inverse);
+}
+
+.latex-task-row.is-checked .latex-task-text {
+  text-decoration: line-through;
+  color: var(--ink-muted);
+}
+
+/* Note Editor + Formatting Toolbar */
+.note-editor-shell {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.note-editor-shell.is-split {
+  grid-template-columns: 1fr 1fr;
+}
+
+.note-editor-pane {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-format-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+}
+
+.editor-fmt-btn {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.editor-fmt-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.editor-fmt-btn.is-highlight {
+  background: rgba(250, 204, 21, 0.24);
+  color: var(--ink-primary);
+}
+
+.note-editor-textarea {
+  width: 100%;
+  min-height: 300px;
+  padding: 16px 18px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.78;
+}
+
+.note-preview-pane {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  background: var(--bg-paper);
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+.empty-note-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+/* PDF Reader Shell */
+.pdf-reader-shell {
+  margin-bottom: 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+}
+
+.pdf-reader-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+}
+
+.pdf-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pdf-pager,
+.pdf-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.pdf-page-indicator,
+.pdf-zoom-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-viewport-scroll {
+  overflow: auto;
+  background: var(--bg-subtle);
+  padding: 12px;
+}
+
+.pdf-loading-box {
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--ink-muted);
+}
+
+.pdf-canvas-wrap {
+  position: relative;
+  display: inline-block;
+  margin: 0 auto;
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.pdf-page-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.pdf-page-spinner {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  background: rgba(24, 24, 27, 0.72);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Annotatable Surface + Tablet Stylus Toolbar */
+.single-annotatable-wrap {
+  margin-bottom: 16px;
+}
+
+.detail-gallery.is-annotatable {
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+.annotatable-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.annotatable-card.is-drawing {
+  border-color: var(--ink-primary);
+}
+
+.ink-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.ink-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ink-surface-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ink-mode-btn {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.14s ease;
+}
+
+.ink-mode-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--ink-inverse);
+}
+
+.ink-count-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+}
+
+.ink-tool-btn {
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ink-tool-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.ink-tool-btn.active {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+
+.ink-color-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
+}
+
+.ink-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid rgba(0, 0, 0, 0.18);
+  transition: transform 0.12s ease;
+}
+
+.ink-swatch.active {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 3.5px var(--ink-primary);
+}
+
+.ink-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ink-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.ink-icon-btn.danger:hover:not(:disabled) {
+  color: var(--status-danger);
+}
+
+.ink-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.ink-stage {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  background: var(--bg-paper);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.annotatable-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 740px;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.ink-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+}
+
+.ink-overlay-canvas.is-passive {
+  cursor: default;
+}
+
+.ink-overlay-canvas.is-pen-ready {
+  cursor: crosshair;
+}
+
+.ink-overlay-canvas.is-erasing {
+  cursor: cell;
+}
+
+/* Dotted Sketch / Derivation Paper for Tablet Handwriting */
+.sketch-paper-grid {
+  width: 100%;
+  height: 360px;
+  background-color: var(--bg-surface);
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+
 
 
 

@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import type {
   AISettings,
   AITemplate,
+  AnnotationLayer,
   CoachMessage,
   Flashcard,
   MediaBlobRecord,
@@ -22,6 +23,7 @@ class FolioDatabase extends Dexie {
   coachMessages!: Table<CoachMessage, string>;
   tombstones!: Table<SyncTombstone, string>;
   mediaBlobs!: Table<MediaBlobRecord, string>;
+  annotations!: Table<AnnotationLayer, string>;
 
   constructor() {
     super('FolioDB');
@@ -64,6 +66,17 @@ class FolioDatabase extends Dexie {
       coachMessages: 'id, createdAt',
       tombstones: 'id, table, deletedAt',
       mediaBlobs: 'id, itemId, createdAt',
+    });
+    this.version(6).stores({
+      items: 'id, status, sourceType, starred, createdAt, updatedAt, *tags',
+      outputs: 'id, itemId, templateId, format, createdAt',
+      flashcards: 'id, itemId, nextReviewAt, createdAt',
+      templates: 'id, isBuiltIn, createdAt',
+      qaMessages: 'id, itemId, createdAt',
+      coachMessages: 'id, createdAt',
+      tombstones: 'id, table, deletedAt',
+      mediaBlobs: 'id, itemId, createdAt',
+      annotations: 'id, itemId, targetKey, updatedAt',
     });
   }
 }
@@ -162,27 +175,38 @@ export async function getMediaBlobsForItem(itemId: string): Promise<MediaBlobRec
   return db.mediaBlobs.where('itemId').equals(itemId).toArray();
 }
 
+export async function getAnnotationsForItem(itemId: string): Promise<AnnotationLayer[]> {
+  return db.annotations.where('itemId').equals(itemId).toArray();
+}
+
+export async function saveAnnotationLayer(layer: AnnotationLayer): Promise<void> {
+  await db.annotations.put(layer);
+}
+
 export async function deleteItemCascade(itemId: string): Promise<void> {
   const now = Date.now();
   await db.transaction(
     'rw',
-    [db.items, db.outputs, db.flashcards, db.qaMessages, db.mediaBlobs, db.tombstones],
+    [db.items, db.outputs, db.flashcards, db.qaMessages, db.mediaBlobs, db.annotations, db.tombstones],
     async () => {
       const outKeys = await db.outputs.where('itemId').equals(itemId).primaryKeys();
       const cardKeys = await db.flashcards.where('itemId').equals(itemId).primaryKeys();
       const qaKeys = await db.qaMessages.where('itemId').equals(itemId).primaryKeys();
+      const annKeys = await db.annotations.where('itemId').equals(itemId).primaryKeys();
 
       await db.items.delete(itemId);
       await db.outputs.where('itemId').equals(itemId).delete();
       await db.flashcards.where('itemId').equals(itemId).delete();
       await db.qaMessages.where('itemId').equals(itemId).delete();
       await db.mediaBlobs.where('itemId').equals(itemId).delete();
+      await db.annotations.where('itemId').equals(itemId).delete();
 
       const graves: SyncTombstone[] = [
         { id: itemId, table: 'items', deletedAt: now },
         ...outKeys.map((id) => ({ id, table: 'outputs' as const, deletedAt: now })),
         ...cardKeys.map((id) => ({ id, table: 'flashcards' as const, deletedAt: now })),
         ...qaKeys.map((id) => ({ id, table: 'qaMessages' as const, deletedAt: now })),
+        ...annKeys.map((id) => ({ id, table: 'annotations' as const, deletedAt: now })),
       ];
       await db.tombstones.bulkPut(graves);
     }
@@ -232,11 +256,12 @@ export interface FolioBackupPayload {
   templates: AITemplate[];
   qaMessages: QAMessage[];
   coachMessages: CoachMessage[];
+  annotations?: AnnotationLayer[];
   tombstones?: SyncTombstone[];
 }
 
 export async function getFullVaultPayload(): Promise<FolioBackupPayload> {
-  const [items, outputs, flashcards, templates, qaMessages, coachMessages, tombstones] =
+  const [items, outputs, flashcards, templates, qaMessages, coachMessages, annotations, tombstones] =
     await Promise.all([
       db.items.toArray(),
       db.outputs.toArray(),
@@ -244,6 +269,7 @@ export async function getFullVaultPayload(): Promise<FolioBackupPayload> {
       db.templates.toArray(),
       db.qaMessages.toArray(),
       db.coachMessages.toArray(),
+      db.annotations.toArray(),
       db.tombstones.toArray(),
     ]);
 
@@ -268,6 +294,7 @@ export async function getFullVaultPayload(): Promise<FolioBackupPayload> {
     templates,
     qaMessages,
     coachMessages,
+    annotations,
     tombstones,
   };
 }
@@ -275,7 +302,16 @@ export async function getFullVaultPayload(): Promise<FolioBackupPayload> {
 export async function applyVaultPayload(payload: FolioBackupPayload): Promise<void> {
   await db.transaction(
     'rw',
-    [db.items, db.outputs, db.flashcards, db.templates, db.qaMessages, db.coachMessages, db.tombstones],
+    [
+      db.items,
+      db.outputs,
+      db.flashcards,
+      db.templates,
+      db.qaMessages,
+      db.coachMessages,
+      db.annotations,
+      db.tombstones,
+    ],
     async () => {
       await db.items.clear();
       await db.outputs.clear();
@@ -283,6 +319,7 @@ export async function applyVaultPayload(payload: FolioBackupPayload): Promise<vo
       await db.templates.clear();
       await db.qaMessages.clear();
       await db.coachMessages.clear();
+      await db.annotations.clear();
       await db.tombstones.clear();
 
       if (payload.items.length) await db.items.bulkPut(payload.items);
@@ -295,6 +332,7 @@ export async function applyVaultPayload(payload: FolioBackupPayload): Promise<vo
       }
       if (payload.qaMessages.length) await db.qaMessages.bulkPut(payload.qaMessages);
       if (payload.coachMessages.length) await db.coachMessages.bulkPut(payload.coachMessages);
+      if (payload.annotations?.length) await db.annotations.bulkPut(payload.annotations);
       if (payload.tombstones?.length) await db.tombstones.bulkPut(payload.tombstones);
     }
   );
@@ -313,7 +351,16 @@ export async function importFullBackupJson(rawJson: string): Promise<{ items: nu
 
   await db.transaction(
     'rw',
-    [db.items, db.outputs, db.flashcards, db.templates, db.qaMessages, db.coachMessages, db.tombstones],
+    [
+      db.items,
+      db.outputs,
+      db.flashcards,
+      db.templates,
+      db.qaMessages,
+      db.coachMessages,
+      db.annotations,
+      db.tombstones,
+    ],
     async () => {
       if (parsed.items?.length) await db.items.bulkPut(parsed.items);
       if (parsed.outputs?.length) await db.outputs.bulkPut(parsed.outputs);
@@ -321,6 +368,7 @@ export async function importFullBackupJson(rawJson: string): Promise<{ items: nu
       if (parsed.templates?.length) await db.templates.bulkPut(parsed.templates);
       if (parsed.qaMessages?.length) await db.qaMessages.bulkPut(parsed.qaMessages);
       if (parsed.coachMessages?.length) await db.coachMessages.bulkPut(parsed.coachMessages);
+      if (parsed.annotations?.length) await db.annotations.bulkPut(parsed.annotations);
       if (parsed.tombstones?.length) await db.tombstones.bulkPut(parsed.tombstones);
     }
   );

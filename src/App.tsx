@@ -4,7 +4,6 @@ import {
   Cloud,
   FileText,
   Globe,
-  GraduationCap,
   Inbox,
   Layers,
   Loader2,
@@ -13,6 +12,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  SquarePen,
   Star,
   Type,
   X,
@@ -20,8 +20,6 @@ import {
 import type {
   AISettings,
   AITemplate,
-  CoachMessage,
-  CoachMode,
   Flashcard,
   IncomingSharePayload,
   MainTab,
@@ -35,7 +33,6 @@ import type {
   TypographySettings,
 } from './types';
 import {
-  clearCoachTracked,
   clearQATracked,
   db,
   deleteItemCascade,
@@ -51,7 +48,6 @@ import {
 import {
   askItemQuestion,
   organizeWithAI,
-  runAICoach,
   type AIOrganizeResult,
 } from './lib/ai';
 import { calculateSM2 } from './lib/sm2';
@@ -67,7 +63,6 @@ import { BridgeModal } from './components/BridgeModal';
 import { CaptureModal } from './components/CaptureModal';
 import { ItemDetail } from './components/ItemDetail';
 import { ReviewView } from './components/ReviewView';
-import { CoachView } from './components/CoachView';
 import { SettingsView } from './components/SettingsView';
 import { FontPopover } from './components/FontPopover';
 import { AskAIDrawer } from './components/AskAIDrawer';
@@ -75,7 +70,7 @@ import { AskAIDrawer } from './components/AskAIDrawer';
 type InboxFilter = 'all' | 'inbox' | 'organized' | 'starred';
 
 const SOURCE_META: Record<SourceType, { label: string; Icon: typeof Type }> = {
-  text: { label: '文字', Icon: Type },
+  text: { label: '笔记', Icon: Type },
   url: { label: '链接', Icon: Globe },
   image: { label: '图片', Icon: Camera },
   pdf: { label: 'PDF', Icon: FileText },
@@ -91,12 +86,12 @@ export function App() {
   const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
   const [templates, setTemplates] = useState<AITemplate[]>([]);
   const [qaMessages, setQaMessages] = useState<QAMessage[]>([]);
-  const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([]);
   const [settings, setSettings] = useState<AISettings>(() => loadAISettings());
   const [syncSettings, setSyncSettings] = useState<SyncSettings>(() => loadSyncSettings());
   const [typography, setTypography] = useState<TypographySettings>(() => loadTypographySettings());
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [freshEditItemId, setFreshEditItemId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [incomingShare, setIncomingShare] = useState<IncomingSharePayload | null>(null);
@@ -114,8 +109,6 @@ export function App() {
   const [aiError, setAiError] = useState<string | null>(null);
   const [askingQA, setAskingQA] = useState(false);
   const [qaError, setQaError] = useState<string | null>(null);
-  const [coachBusy, setCoachBusy] = useState(false);
-  const [coachError, setCoachError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -141,20 +134,18 @@ export function App() {
   }, [typography]);
 
   const refreshAll = useCallback(async () => {
-    const [allItems, allOutputs, allCards, allTemplates, allQA, allCoach] = await Promise.all([
+    const [allItems, allOutputs, allCards, allTemplates, allQA] = await Promise.all([
       db.items.orderBy('updatedAt').reverse().toArray(),
       db.outputs.toArray(),
       db.flashcards.toArray(),
       db.templates.orderBy('createdAt').toArray(),
       db.qaMessages.orderBy('createdAt').toArray(),
-      db.coachMessages.orderBy('createdAt').toArray(),
     ]);
     setItems(allItems);
     setOutputs(allOutputs);
     setFlashcards(allCards);
     setTemplates(allTemplates);
     setQaMessages(allQA);
-    setCoachMessages(allCoach);
     setNowMs(Date.now());
     setSelectedItemId((prev) => {
       if (prev && allItems.some((i) => i.id === prev)) return prev;
@@ -503,55 +494,6 @@ export function App() {
     showToast('已清空本篇问答记录');
   };
 
-  const handleSendCoach = async (prompt: string, mode: CoachMode, scopedItemIds: string[]) => {
-    setCoachError(null);
-    setCoachBusy(true);
-
-    const userMsg: CoachMessage = {
-      id: uid('coach'),
-      role: 'user',
-      mode,
-      content: prompt,
-      createdAt: Date.now(),
-    };
-    await db.coachMessages.put(userMsg);
-    await refreshAll();
-
-    try {
-      const reply = await runAICoach({
-        items,
-        outputs,
-        flashcards,
-        history: [...coachMessages, userMsg],
-        userPrompt: prompt,
-        mode,
-        scopedItemIds,
-        settings,
-      });
-      const assistantMsg: CoachMessage = {
-        id: uid('coach'),
-        role: 'assistant',
-        mode,
-        content: reply,
-        createdAt: Date.now(),
-      };
-      await db.coachMessages.put(assistantMsg);
-      await refreshAll();
-      scheduleAutoSync();
-    } catch (err) {
-      setCoachError(err instanceof Error ? err.message : 'AI 家教辅导失败，请稍后重试');
-    } finally {
-      setCoachBusy(false);
-    }
-  };
-
-  const handleClearCoach = async () => {
-    await clearCoachTracked();
-    await refreshAll();
-    scheduleAutoSync();
-    showToast('已清空 AI 家教对话记录');
-  };
-
   const handleSaveFlashcardFromChat = async (
     question: string,
     answer: string,
@@ -562,8 +504,8 @@ export function App() {
     const fallbackItem = items[0];
     const card: Flashcard = {
       id: uid('card'),
-      itemId: itemId || fallbackItem?.id || 'coach-note',
-      itemTitle: itemTitle || 'AI 辅导家教 · 错题与重点',
+      itemId: itemId || fallbackItem?.id || 'note-card',
+      itemTitle: itemTitle || '随手问 · 重点闪卡',
       front: question,
       back: answer,
       easeFactor: 2.5,
@@ -578,6 +520,47 @@ export function App() {
     showToast('已加入每日间隔复习闪卡');
   };
 
+  const handleCreateBlankNote = async () => {
+    const now = Date.now();
+    const dateStamp = new Date(now).toLocaleDateString('zh-CN', {
+      month: 'numeric',
+      day: 'numeric',
+    });
+    const blankItem: StudyItem = {
+      id: uid('item'),
+      title: `学习笔记 · ${dateStamp}`,
+      sourceType: 'text',
+      rawContent: '',
+      tags: ['笔记'],
+      status: 'inbox',
+      starred: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.items.put(blankItem);
+    await refreshAll();
+    setActiveTab('inbox');
+    setSelectedItemId(blankItem.id);
+    setFreshEditItemId(blankItem.id);
+    setMobileDetailOpen(true);
+    scheduleAutoSync();
+  };
+
+  const handleUpdateItem = async (
+    itemId: string,
+    patch: Partial<Pick<StudyItem, 'title' | 'rawContent' | 'tags'>>
+  ) => {
+    await db.items.update(itemId, { ...patch, updatedAt: Date.now() });
+    await refreshAll();
+    scheduleAutoSync();
+  };
+
+  const handleUpdateOutputMarkdown = async (outputId: string, markdown: string) => {
+    await db.outputs.update(outputId, { markdown, updatedAt: Date.now() });
+    await refreshAll();
+    scheduleAutoSync();
+  };
+
   const handleSaveNewItem = async (
     item: StudyItem,
     mediaBlobs: MediaBlobRecord[],
@@ -590,6 +573,7 @@ export function App() {
     await refreshAll();
     setActiveTab('inbox');
     setSelectedItemId(item.id);
+    setFreshEditItemId(null);
     setMobileDetailOpen(true);
     scheduleAutoSync();
 
@@ -684,12 +668,10 @@ export function App() {
 
   const providerChipText =
     settings.provider === 'bridge'
-      ? '免费网页桥接'
+      ? '免费桥接'
       : settings.provider === 'demo'
-        ? '离线基础'
-        : settings.provider === 'gemini'
-          ? 'Gemini'
-          : '免费/兼容 API';
+        ? '纯离线'
+        : '直连 API';
 
   if (!ready) {
     return (
@@ -702,7 +684,7 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {/* Unified Minimalist Top Navigation Bar */}
+      {/* Unified Minimalist 3-Tab Top Navigation Bar */}
       <header className="top-bar" aria-label="顶部主导航">
         <div className="top-bar-row">
           <div className="top-bar-left">
@@ -737,17 +719,6 @@ export function App() {
               <Layers size={14} />
               <span>复习</span>
               {dueCount > 0 && <span className="nav-due-badge">{dueCount}</span>}
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'coach'}
-              className={`top-nav-btn ${activeTab === 'coach' ? 'active' : ''}`}
-              onClick={() => setActiveTab('coach')}
-            >
-              <GraduationCap size={14} />
-              <span>AI 家教</span>
             </button>
 
             <button
@@ -799,7 +770,7 @@ export function App() {
               type="button"
               className={`mode-chip desktop-only-chip ${settings.provider !== 'demo' ? 'is-live' : ''}`}
               onClick={() => setActiveTab('settings')}
-              title="点击切换 AI 接口或配置 API Key"
+              title="点击切换 AI 整理方式"
             >
               {providerChipText}
             </button>
@@ -808,10 +779,10 @@ export function App() {
               type="button"
               className="top-capture-btn"
               onClick={() => setCaptureOpen(true)}
-              aria-label="快速收集资料"
+              aria-label="导入 PDF、图片、文档或链接"
             >
               <Plus size={16} strokeWidth={2.2} />
-              <span>收集</span>
+              <span>导入</span>
             </button>
           </div>
         </div>
@@ -824,11 +795,11 @@ export function App() {
             {/* Inbox List Pane */}
             <section className="inbox-list-pane" aria-label="学习收集箱列表">
               <div className="search-row">
-                <div className="search-box">
+                <div className="search-box" style={{ flex: 1 }}>
                   <Search size={15} color="var(--ink-muted)" />
                   <input
                     type="search"
-                    placeholder="搜索标题、正文或标签…"
+                    placeholder="搜索标题、笔记或标签…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     aria-label="搜索学习资料"
@@ -844,13 +815,22 @@ export function App() {
                     </button>
                   )}
                 </div>
+                <button
+                  type="button"
+                  className="new-note-icon-btn"
+                  onClick={() => void handleCreateBlankNote()}
+                  aria-label="新建空白笔记"
+                  title="新建空白笔记 / 手写纸"
+                >
+                  <SquarePen size={16} />
+                </button>
               </div>
 
               <div className="filter-strip" role="tablist" aria-label="按状态筛选">
                 {(
                   [
                     ['all', '全部', counts.all],
-                    ['inbox', '待整理', counts.inbox],
+                    ['inbox', '笔记/待整', counts.inbox],
                     ['organized', '已整理', counts.organized],
                     ['starred', '星标', counts.starred],
                   ] as const
@@ -876,19 +856,28 @@ export function App() {
                     <h3>{items.length === 0 ? '欢迎来到 Folio 折页' : '没有匹配的资料'}</h3>
                     <p>
                       {items.length === 0
-                        ? '点右上角「+ 收集」放入你的第一份笔记、文章链接、书页照片或 PDF，开始构建你的个人知识库。'
+                        ? '导入 PDF 课件、书页照片直接用平板笔圈画重点，或点击新建空白 LaTeX 笔记。'
                         : '换个关键词或筛选条件试试。'}
                     </p>
                     {items.length === 0 && (
-                      <button
-                        type="button"
-                        className="primary-btn"
-                        style={{ marginTop: 8 }}
-                        onClick={() => setCaptureOpen(true)}
-                      >
-                        <Plus size={16} />
-                        <span>收集第一份学习资料</span>
-                      </button>
+                      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <button
+                          type="button"
+                          className="primary-btn"
+                          onClick={() => setCaptureOpen(true)}
+                        >
+                          <Plus size={16} />
+                          <span>导入 PDF / 图片 / 资料</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-btn"
+                          onClick={() => void handleCreateBlankNote()}
+                        >
+                          <SquarePen size={15} />
+                          <span>新建空白笔记</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 ) : (
@@ -906,6 +895,7 @@ export function App() {
                         className={`item-card ${isSelected ? 'selected' : ''}`}
                         onClick={() => {
                           setSelectedItemId(item.id);
+                          setFreshEditItemId(null);
                           setMobileDetailOpen(true);
                           setAiError(null);
                           setQaError(null);
@@ -925,7 +915,10 @@ export function App() {
 
                         {item.rawContent && (
                           <div className="item-preview">
-                            {item.rawContent.replace(/\$\$[\s\S]*?\$\$/g, '[公式]').replace(/\$/g, '')}
+                            {item.rawContent
+                              .replace(/\$\$[\s\S]*?\$\$/g, '[公式]')
+                              .replace(/==/g, '')
+                              .replace(/\$/g, '')}
                           </div>
                         )}
 
@@ -937,7 +930,7 @@ export function App() {
                           <span className={`status-dot-tag ${item.status}`}>
                             {item.status === 'organized'
                               ? `已整理 · ${itemOutputs.length}`
-                              : '待整理'}
+                              : '笔记'}
                           </span>
                           {itemCards.length > 0 && (
                             <span className="source-badge">{itemCards.length} 卡</span>
@@ -955,8 +948,8 @@ export function App() {
               </div>
             </section>
 
-            {/* Detail & LaTeX Reading Workspace */}
-            <section className="inbox-detail-pane" aria-label="资料详情与 AI 整理">
+            {/* Detail, PDF/Image Stylus Annotation & Note Editor Workspace */}
+            <section className="inbox-detail-pane" aria-label="资料预览、圈画与笔记">
               {selectedItem ? (
                 <ItemDetail
                   item={selectedItem}
@@ -967,9 +960,13 @@ export function App() {
                   organizingTemplateId={organizingTemplateId}
                   aiError={aiError}
                   isBridgeMode={settings.provider === 'bridge'}
+                  startInEditMode={freshEditItemId === selectedItem.id}
                   onBack={() => setMobileDetailOpen(false)}
                   onToggleStar={handleToggleStar}
                   onDelete={handleDeleteItem}
+                  onUpdateItem={handleUpdateItem}
+                  onUpdateOutputMarkdown={handleUpdateOutputMarkdown}
+                  onAnnotationSaved={scheduleAutoSync}
                   onRunTemplate={handleRunTemplate}
                   onOpenBridge={(it, tpl) => setBridgeTarget({ item: it, template: tpl })}
                   onToggleChecklist={handleToggleChecklist}
@@ -984,7 +981,7 @@ export function App() {
                   <BrandIcon size={48} />
                   <h3>开始你的第一页折页笔记</h3>
                   <p>
-                    支持文字、链接抓取、多图、PDF / Word / PPT / EPUB / 录音（单文件最高 100 MB）及跨软件系统转发；开箱即可 0 元使用免费网页 AI 桥接或 GitHub Models / Gemini 免费额度。
+                    导入 PDF、图片、Word/PPT 或音频直接在线预览，用平板手写笔圈画重点，自由编辑 Markdown 与 LaTeX 笔记。
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 8 }}>
                     <button
@@ -993,15 +990,15 @@ export function App() {
                       onClick={() => setCaptureOpen(true)}
                     >
                       <Plus size={16} />
-                      <span>收集新资料</span>
+                      <span>导入 PDF / 图片 / 资料</span>
                     </button>
                     <button
                       type="button"
                       className="secondary-btn"
-                      onClick={() => setActiveTab('settings')}
+                      onClick={() => void handleCreateBlankNote()}
                     >
-                      <Cloud size={15} />
-                      <span>配置免费 AI / 跨端同步</span>
+                      <SquarePen size={15} />
+                      <span>新建空白笔记</span>
                     </button>
                   </div>
                 </div>
@@ -1021,27 +1018,6 @@ export function App() {
               setMobileDetailOpen(true);
             }}
             onPracticeAll={handlePracticeAll}
-          />
-        )}
-
-        {activeTab === 'coach' && (
-          <CoachView
-            items={items}
-            flashcards={flashcards}
-            dueCount={dueCount}
-            messages={coachMessages}
-            busy={coachBusy}
-            error={coachError}
-            providerLabel={providerChipText}
-            onSend={handleSendCoach}
-            onClearHistory={handleClearCoach}
-            onSaveAsFlashcard={(q, a) => handleSaveFlashcardFromChat(q, a)}
-            onJumpToReview={() => setActiveTab('review')}
-            onOpenItem={(itemId) => {
-              setSelectedItemId(itemId);
-              setActiveTab('inbox');
-              setMobileDetailOpen(true);
-            }}
           />
         )}
 

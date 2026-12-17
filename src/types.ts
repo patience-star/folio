@@ -118,7 +118,7 @@ export interface AISettings {
 
 export type ReviewRating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
 
-export type MainTab = 'inbox' | 'review' | 'coach' | 'settings';
+export type MainTab = 'inbox' | 'review' | 'settings';
 
 export type FontPresetId = 'wenkai' | 'serif' | 'xiaowei' | 'sans';
 
@@ -150,6 +150,36 @@ export interface CoachMessage {
   createdAt: number;
 }
 
+export type InkTool = 'highlighter' | 'pen' | 'eraser';
+
+export interface InkPoint {
+  /** Normalized [0..1] coordinate relative to canvas width */
+  x: number;
+  /** Normalized [0..1] coordinate relative to canvas height */
+  y: number;
+  /** Stylus pressure [0..1] */
+  p: number;
+}
+
+export interface InkStroke {
+  id: string;
+  tool: 'highlighter' | 'pen';
+  color: string;
+  /** Stroke width normalized relative to canvas width */
+  width: number;
+  opacity: number;
+  points: InkPoint[];
+}
+
+export interface AnnotationLayer {
+  /** Composite deterministic ID: `${itemId}::${targetKey}` */
+  id: string;
+  itemId: string;
+  targetKey: string;
+  strokes: InkStroke[];
+  updatedAt: number;
+}
+
 export type SyncProvider = 'none' | 'github-gist' | 'webdav';
 
 export interface SyncSettings {
@@ -168,7 +198,14 @@ export interface SyncSettings {
 
 export interface SyncTombstone {
   id: string;
-  table: 'items' | 'outputs' | 'flashcards' | 'templates' | 'qaMessages' | 'coachMessages';
+  table:
+    | 'items'
+    | 'outputs'
+    | 'flashcards'
+    | 'templates'
+    | 'qaMessages'
+    | 'coachMessages'
+    | 'annotations';
   deletedAt: number;
 }
 
