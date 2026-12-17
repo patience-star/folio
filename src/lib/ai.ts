@@ -3,6 +3,9 @@ import type {
   AISettings,
   AITemplate,
   ChecklistEntry,
+  CoachMessage,
+  CoachMode,
+  Flashcard,
   OutputFormat,
   QAMessage,
   StudyItem,
@@ -723,4 +726,170 @@ async function runDemoQA(item: StudyItem, question: string): Promise<string> {
 
   return `### 关于你的提问：「${question}」\n\n结合《${item.title}》，可以抓住这条主线来理解：\n\n- **核心抓手**：先明确这段内容想解决的矛盾是什么，再去看它提出的机制或公式。\n- **防遗忘小动作**：如果这段解释正好解开了你的疑惑，直接点下方 **「存为复习闪卡」**，系统会自动把它送进你的 SM-2 每日复习队列。\n\n> 💡 当前为「免 Key 演示模式」。在右上角 **设置与模板** 填入你的 Gemini 或 OpenAI 兼容 Key 后，AI 助教会针对你的任意追问、拍照书页和 PDF 给出深度定制解答。`;
 }
+
+/* ============================================================================
+ * 6. Cross-Library AI Study Coach ("AI 辅导家教")
+ * ========================================================================== */
+
+export interface AICoachRequest {
+  items: StudyItem[];
+  outputs: StudyOutput[];
+  flashcards: Flashcard[];
+  history: CoachMessage[];
+  userPrompt: string;
+  mode: CoachMode;
+  scopedItemIds: string[];
+  settings: AISettings;
+}
+
+const COACH_MODE_PROMPTS: Record<CoachMode, string> = {
+  socratic:
+    '你现在扮演【苏格拉底启发式家教】：不要直接长篇灌输答案，而是先肯定用户的思考切入点，再通过 1~2 个精准、递进的引导问题帮他自己悟出原理；涉及公式时使用优雅的 LaTeX。',
+  feynman:
+    '你现在扮演【费曼抽查官】：如果用户向你发起抽查，请选定一个关键概念让他用大白话讲给你听；如果用户发来了自己的复述，请给出【掌握度评分（满分 10 分）】、【讲得好的亮点】、【模糊或遗漏的漏洞】以及【一句话精准补漏】。',
+  exam:
+    '你现在扮演【严格但耐心的综合考官】：擅长结合用户多份学习资料出跨章节应用题或公式推导题；如果用户提交了答案，请逐条批改、指出扣分点，并给出规范参考解答（数学公式使用 LaTeX）。',
+};
+
+function buildLibraryDigest(
+  items: StudyItem[],
+  outputs: StudyOutput[],
+  flashcards: Flashcard[],
+  scopedItemIds: string[]
+): string {
+  const scoped =
+    scopedItemIds.length > 0
+      ? items.filter((i) => scopedItemIds.includes(i.id))
+      : items;
+
+  const now = Date.now();
+  const dueCards = flashcards.filter((c) => c.nextReviewAt <= now);
+  const inboxItems = items.filter((i) => i.status === 'inbox');
+
+  const lines: string[] = [
+    `【学习库全局诊断】总资料 ${items.length} 份（待整理 ${inboxItems.length} 份），总闪卡 ${flashcards.length} 张（当前到期 ${dueCards.length} 张）。`,
+    '',
+    '【本次辅导涵盖的资料】',
+  ];
+
+  for (const item of scoped.slice(0, 8)) {
+    const itemOut = outputs.find((o) => o.itemId === item.id && o.markdown);
+    const snippet = (itemOut?.markdown || item.rawContent || '').slice(0, 420);
+    lines.push(`- 《${item.title}》 [${item.status === 'organized' ? '已整理' : '待整理'}] 标签：${item.tags.join('、')}`);
+    if (snippet) lines.push(`  摘要：${snippet.replace(/\n+/g, ' ')}`);
+  }
+
+  return lines.join('\n');
+}
+
+export async function runAICoach(req: AICoachRequest): Promise<string> {
+  if (req.settings.provider === 'demo') {
+    return runDemoCoach(req);
+  }
+
+  const systemPrompt = `你是 Folio（折页）的私人 AI 辅导家教。${COACH_MODE_PROMPTS[req.mode]}\n排版要求：使用清晰优雅的中文 Markdown，凡涉及数学公式、复杂度与科学符号，均使用标准 LaTeX（行内 $...$，居中公式 $$...$$）。`;
+  const digest = buildLibraryDigest(req.items, req.outputs, req.flashcards, req.scopedItemIds);
+  const recentHistory = req.history.slice(-8);
+
+  if (req.settings.provider === 'gemini') {
+    if (!req.settings.geminiApiKey.trim()) {
+      throw new Error('请先在「设置」中填写你的 Gemini API Key，或切换回免 Key 演示模式。');
+    }
+    const ai = new GoogleGenAI({ apiKey: req.settings.geminiApiKey.trim() });
+    const model = req.settings.geminiModel.trim() || 'gemini-4-hydrogen';
+
+    const transcript = recentHistory
+      .map((m) => `${m.role === 'user' ? '学生' : '家教'}：${m.content}`)
+      .join('\n\n');
+
+    const promptText = [digest, transcript ? `【历史对话】\n${transcript}` : '', `【学生最新发言】\n${req.userPrompt}`]
+      .filter(Boolean)
+      .join('\n\n');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const interaction = await (ai.interactions as any).create({
+      model,
+      system_instruction: systemPrompt,
+      input: [{ type: 'text', text: promptText }],
+    });
+
+    const reply = String(interaction?.output_text ?? '').trim();
+    if (!reply) throw new Error('Gemini 家教返回为空，请稍后重试。');
+    return reply;
+  }
+
+  if (!req.settings.openaiApiKey.trim()) {
+    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key，或切换回免 Key 演示模式。');
+  }
+  const baseUrl = (req.settings.openaiBaseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const model = req.settings.openaiModel.trim() || 'gpt-4o-mini';
+
+  const messages: Array<Record<string, unknown>> = [
+    { role: 'system', content: `${systemPrompt}\n\n${digest}` },
+    ...recentHistory.map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: req.userPrompt },
+  ];
+
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${req.settings.openaiApiKey.trim()}`,
+    },
+    body: JSON.stringify({ model, temperature: 0.45, messages }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`家教请求失败（HTTP ${response.status}）：${errText.slice(0, 160) || response.statusText}`);
+  }
+
+  const data = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const reply = data.choices?.[0]?.message?.content?.trim() ?? '';
+  if (!reply) throw new Error('家教返回为空，请重试。');
+  return reply;
+}
+
+async function runDemoCoach(req: AICoachRequest): Promise<string> {
+  await new Promise((r) => setTimeout(r, 650));
+  const p = req.userPrompt;
+  const now = Date.now();
+  const dueCount = req.flashcards.filter((c) => c.nextReviewAt <= now).length;
+  const inboxItems = req.items.filter((i) => i.status === 'inbox');
+  const scoped =
+    req.scopedItemIds.length > 0
+      ? req.items.filter((i) => req.scopedItemIds.includes(i.id))
+      : req.items;
+  const titleList = scoped.slice(0, 3).map((i) => `《${i.title}》`).join('、') || '你的学习资料';
+
+  if (/计划|排期|诊断/.test(p)) {
+    const inboxHint =
+      inboxItems.length > 0
+        ? `当前还有 **${inboxItems.length} 份待整理资料**（如《${inboxItems[0].title}》），建议优先用「精华笔记 + 复习闪卡」消化。`
+        : '所有资料均已完成初步整理，非常干净！';
+
+    return `## 今日 25 分钟高效学习路线\n\n我刚刚扫描了你的知识库（共 **${req.items.length} 份资料**，**${dueCount} 张到期闪卡**）：${inboxHint}\n\n1. **前 5 分钟 · 抢救临界遗忘**：先去顶部「复习」页清空当前到期的 **${dueCount} 张闪卡**，趁记忆曲线 $R(t) = e^{-t/S}$ 还没跌破临界点加固稳定性 $S$。\n2. **中间 12 分钟 · 攻克核心难点**：打开 ${inboxItems[0] ? `《${inboxItems[0].title}》` : titleList}，尝试合上笔记自己推导一遍核心公式，遇到卡壳直接在右侧用「问 AI」追问。\n3. **最后 8 分钟 · 费曼复述验收**：切回这里，把模式选为 **「费曼抽查官」**，用 3 句话讲给我听你今天最关键的收获，我来帮你挑漏洞并生成错题闪卡。\n\n> 准备好了吗？告诉我你打算先从哪一步开始，或者直接让我现在出题抽查！`;
+  }
+
+  if (/串联|跨资料|心智模型/.test(p)) {
+    return `## 跨资料知识串联：从「人脑记忆」到「Transformer 注意力」\n\n把你知识库里的 ${titleList} 放在一起看，其实藏着一条非常优美的共同底层逻辑——**「高信噪比的信息检索与权重分配」**：\n\n$$\n\\text{人脑记忆留存：} R(t) = e^{-t/S} \\quad\\longleftrightarrow\\quad \\text{模型动态检索：} \\operatorname{Attention}(Q,K,V) = \\operatorname{softmax}\\!\\left(\\frac{QK^{\\top}}{\\sqrt{d_k}}\\right)V\n$$\n\n- **为什么都会「吃灰 / 遗忘」？** 信息如果只做被动堆叠（反复划重点，或 RNN 盲目压缩进单一隐藏态），检索路径就会衰减失效。\n- **共同解法**：人脑靠 **主动回忆（用问题 $Q$ 去提取记忆内容 $V$）** 强化连接；Transformer 靠 **自注意力直接用 $Q$ 对齐全部 $K$**，把路径长度从 $\\mathcal{O}(n)$ 压缩到 $\\mathcal{O}(1)$。\n- **落到工程体验**：PWA 的「本地优先 + 离线秒开」本质也是把你每天提取知识的摩擦成本降到最低。\n\n> **苏格拉底追问**：照这个类比，你觉得我们在复习闪卡时写下的「问题正面（Front）」，更像自注意力里的 $Q$、$K$ 还是 $V$？为什么？`;
+  }
+
+  if (req.mode === 'feynman' && /抽查|大白话|讲给你听/.test(p)) {
+    return `## 费曼口头抽查 · 第一关\n\n假设我现在是一名完全没学过深度学习的文科朋友，请你用 **3~4 句完全不带拗口行话的大白话**，回答我下面这个问题：\n\n> **「Transformer 里的自注意力机制，为什么偏偏要分成 $Q$、$K$、$V$ 三份，而且算完点积还要除以一个 $\\sqrt{d_k}$？」**\n\n直接在下方输入框把你的讲解发给我，我会像真人家教一样给你打分（满分 $10$ 分）、指出讲得最传神的地方以及隐藏的逻辑漏洞！`;
+  }
+
+  if (req.mode === 'exam' && /出.*题|测验|考考/.test(p)) {
+    return `## 综合应用与推导测验\n\n请不看原资料，尝试回答下面两问（可直接把思路发在输入框里，我来逐条批改）：\n\n1. **公式与直觉题**：已知缩放点积注意力公式为 $\\operatorname{softmax}(QK^{\\top}/\\sqrt{d_k})V$。若输入向量各分量独立且均值为 $0$、方差为 $1$，当维度 $d_k$ 从 $64$ 增大到 $256$ 且**不除以 $\\sqrt{d_k}$** 时，点积的标准差会变成原来的多少倍？这会对反向传播带来什么后果？\n2. **迁移实践题**：结合艾宾浩斯遗忘模型 $R(t) = e^{-t/S}$，说明为什么「学完立刻连看 5 遍」不如「间隔 $1$ 天、$6$ 天各做一次主动回忆」有效？\n\n> 写完后发送给我批改；如果某道题没想透，也可以点下方「存为错题闪卡」收进每日复习队列。`;
+  }
+
+  if (req.mode === 'feynman') {
+    return `## 费曼复述点评（演示模式 · 8.5 / 10 分）\n\n你刚刚的表达抓住了核心脉络：\n\n- **讲得好的地方**：思路清晰，敢于用自己的话组织语言——这本身就是一次高质量的主动回忆，正在拉高记忆稳定性 $S$。\n- **可以更精准的一处**：试着再补充一个**「反例」**（例如：如果不这样做，具体会在什么边界条件下失效？），概念边界会立刻变得刀锋般清晰。\n- **下一步建议**：点下方「存为错题闪卡」，把你刚才最容易卡壳的那半句话做成闪卡，明天花 10 秒再验证一遍！\n\n> 💡 在「设置」填入你的 Gemini 或 OpenAI 兼容 API Key 后，家教会逐字精批你的任意专业解答。`;
+  }
+
+  return `## 苏格拉底引导反馈\n\n你提到的「${p.slice(0, 36)}${p.length > 36 ? '…' : ''}」是一个非常好的切入点！顺着这个思路，我先不直接给标准结论，请你顺手想两个小问题：\n\n1. **核心机制**：如果把当前问题里的关键约束条件拿掉（例如去掉 $\\frac{1}{\\sqrt{d_k}}$，或不做间隔复习），系统最先崩塌的环节是什么？\n2. **迁移验证**：你能举一个自己最近学习里遇到的真实场景，套用这个原理吗？\n\n把你的想法发给我，我们一起把最后一层窗户纸捅破！`;
+}
+
 

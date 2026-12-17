@@ -1,5 +1,13 @@
 import Dexie, { type Table } from 'dexie';
-import type { AISettings, AITemplate, Flashcard, QAMessage, StudyItem, StudyOutput } from '../types';
+import type {
+  AISettings,
+  AITemplate,
+  CoachMessage,
+  Flashcard,
+  QAMessage,
+  StudyItem,
+  StudyOutput,
+} from '../types';
 import { DEFAULT_TEMPLATES } from '../data/defaultTemplates';
 import { DEMO_FLASHCARDS, DEMO_ITEMS, DEMO_OUTPUTS } from '../data/demoSeed';
 
@@ -9,6 +17,7 @@ class FolioDatabase extends Dexie {
   flashcards!: Table<Flashcard, string>;
   templates!: Table<AITemplate, string>;
   qaMessages!: Table<QAMessage, string>;
+  coachMessages!: Table<CoachMessage, string>;
 
   constructor() {
     super('FolioDB');
@@ -24,6 +33,14 @@ class FolioDatabase extends Dexie {
       flashcards: 'id, itemId, nextReviewAt, createdAt',
       templates: 'id, isBuiltIn, createdAt',
       qaMessages: 'id, itemId, createdAt',
+    });
+    this.version(3).stores({
+      items: 'id, status, sourceType, starred, createdAt, updatedAt, *tags',
+      outputs: 'id, itemId, templateId, format, createdAt',
+      flashcards: 'id, itemId, nextReviewAt, createdAt',
+      templates: 'id, isBuiltIn, createdAt',
+      qaMessages: 'id, itemId, createdAt',
+      coachMessages: 'id, createdAt',
     });
   }
 }
@@ -96,32 +113,35 @@ export async function deleteItemCascade(itemId: string): Promise<void> {
 }
 
 export interface FolioBackupPayload {
-  version: 2;
+  version: 3;
   exportedAt: string;
   items: StudyItem[];
   outputs: StudyOutput[];
   flashcards: Flashcard[];
   templates: AITemplate[];
   qaMessages: QAMessage[];
+  coachMessages: CoachMessage[];
 }
 
 export async function exportFullBackupJson(): Promise<string> {
-  const [items, outputs, flashcards, templates, qaMessages] = await Promise.all([
+  const [items, outputs, flashcards, templates, qaMessages, coachMessages] = await Promise.all([
     db.items.toArray(),
     db.outputs.toArray(),
     db.flashcards.toArray(),
     db.templates.toArray(),
     db.qaMessages.toArray(),
+    db.coachMessages.toArray(),
   ]);
 
   const payload: FolioBackupPayload = {
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     items,
     outputs,
     flashcards,
     templates,
     qaMessages,
+    coachMessages,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -132,13 +152,18 @@ export async function importFullBackupJson(rawJson: string): Promise<{ items: nu
     throw new Error('备份文件格式无效：缺少 items 数据');
   }
 
-  await db.transaction('rw', db.items, db.outputs, db.flashcards, db.templates, db.qaMessages, async () => {
-    if (parsed.items?.length) await db.items.bulkPut(parsed.items);
-    if (parsed.outputs?.length) await db.outputs.bulkPut(parsed.outputs);
-    if (parsed.flashcards?.length) await db.flashcards.bulkPut(parsed.flashcards);
-    if (parsed.templates?.length) await db.templates.bulkPut(parsed.templates);
-    if (parsed.qaMessages?.length) await db.qaMessages.bulkPut(parsed.qaMessages);
-  });
+  await db.transaction(
+    'rw',
+    [db.items, db.outputs, db.flashcards, db.templates, db.qaMessages, db.coachMessages],
+    async () => {
+      if (parsed.items?.length) await db.items.bulkPut(parsed.items);
+      if (parsed.outputs?.length) await db.outputs.bulkPut(parsed.outputs);
+      if (parsed.flashcards?.length) await db.flashcards.bulkPut(parsed.flashcards);
+      if (parsed.templates?.length) await db.templates.bulkPut(parsed.templates);
+      if (parsed.qaMessages?.length) await db.qaMessages.bulkPut(parsed.qaMessages);
+      if (parsed.coachMessages?.length) await db.coachMessages.bulkPut(parsed.coachMessages);
+    }
+  );
 
   return {
     items: parsed.items.length,

@@ -95,7 +95,7 @@ export interface AISettings {
 
 export type ReviewRating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
 
-export type MainTab = 'inbox' | 'review' | 'settings';
+export type MainTab = 'inbox' | 'review' | 'coach' | 'settings';
 
 export type FontPresetId = 'wenkai' | 'serif' | 'xiaowei' | 'sans';
 
@@ -110,6 +110,16 @@ export interface QAMessage {
   id: string;
   itemId: string;
   role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+}
+
+export type CoachMode = 'socratic' | 'feynman' | 'exam';
+
+export interface CoachMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  mode: CoachMode;
   content: string;
   createdAt: number;
 }

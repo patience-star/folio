@@ -3,6 +3,7 @@ import {
   Camera,
   FileText,
   Globe,
+  GraduationCap,
   Inbox,
   Layers,
   Plus,
@@ -16,6 +17,8 @@ import {
 import type {
   AISettings,
   AITemplate,
+  CoachMessage,
+  CoachMode,
   Flashcard,
   MainTab,
   QAMessage,
@@ -33,7 +36,7 @@ import {
   saveAISettings,
   uid,
 } from './lib/db';
-import { askItemQuestion, organizeWithAI } from './lib/ai';
+import { askItemQuestion, organizeWithAI, runAICoach } from './lib/ai';
 import { calculateSM2 } from './lib/sm2';
 import {
   applyTypography,
@@ -45,6 +48,7 @@ import { BrandIcon } from './components/BrandIcon';
 import { CaptureModal } from './components/CaptureModal';
 import { ItemDetail } from './components/ItemDetail';
 import { ReviewView } from './components/ReviewView';
+import { CoachView } from './components/CoachView';
 import { SettingsView } from './components/SettingsView';
 import { FontPopover } from './components/FontPopover';
 import { AskAIDrawer } from './components/AskAIDrawer';
@@ -66,6 +70,7 @@ export function App() {
   const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
   const [templates, setTemplates] = useState<AITemplate[]>([]);
   const [qaMessages, setQaMessages] = useState<QAMessage[]>([]);
+  const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([]);
   const [settings, setSettings] = useState<AISettings>(() => loadAISettings());
   const [typography, setTypography] = useState<TypographySettings>(() => loadTypographySettings());
 
@@ -82,6 +87,8 @@ export function App() {
   const [aiError, setAiError] = useState<string | null>(null);
   const [askingQA, setAskingQA] = useState(false);
   const [qaError, setQaError] = useState<string | null>(null);
+  const [coachBusy, setCoachBusy] = useState(false);
+  const [coachError, setCoachError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -97,18 +104,20 @@ export function App() {
   }, [typography]);
 
   const refreshAll = useCallback(async () => {
-    const [allItems, allOutputs, allCards, allTemplates, allQA] = await Promise.all([
+    const [allItems, allOutputs, allCards, allTemplates, allQA, allCoach] = await Promise.all([
       db.items.orderBy('updatedAt').reverse().toArray(),
       db.outputs.toArray(),
       db.flashcards.toArray(),
       db.templates.orderBy('createdAt').toArray(),
       db.qaMessages.orderBy('createdAt').toArray(),
+      db.coachMessages.orderBy('createdAt').toArray(),
     ]);
     setItems(allItems);
     setOutputs(allOutputs);
     setFlashcards(allCards);
     setTemplates(allTemplates);
     setQaMessages(allQA);
+    setCoachMessages(allCoach);
     setNowMs(Date.now());
     setSelectedItemId((prev) => {
       if (prev && allItems.some((i) => i.id === prev)) return prev;
@@ -303,13 +312,65 @@ export function App() {
     showToast('已清空本篇问答记录');
   };
 
-  const handleSaveQAFlashcard = async (question: string, answer: string) => {
-    if (!selectedItem) return;
+  const handleSendCoach = async (prompt: string, mode: CoachMode, scopedItemIds: string[]) => {
+    setCoachError(null);
+    setCoachBusy(true);
+
+    const userMsg: CoachMessage = {
+      id: uid('coach'),
+      role: 'user',
+      mode,
+      content: prompt,
+      createdAt: Date.now(),
+    };
+    await db.coachMessages.put(userMsg);
+    await refreshAll();
+
+    try {
+      const reply = await runAICoach({
+        items,
+        outputs,
+        flashcards,
+        history: [...coachMessages, userMsg],
+        userPrompt: prompt,
+        mode,
+        scopedItemIds,
+        settings,
+      });
+      const assistantMsg: CoachMessage = {
+        id: uid('coach'),
+        role: 'assistant',
+        mode,
+        content: reply,
+        createdAt: Date.now(),
+      };
+      await db.coachMessages.put(assistantMsg);
+      await refreshAll();
+    } catch (err) {
+      setCoachError(err instanceof Error ? err.message : 'AI 家教辅导失败，请稍后重试');
+    } finally {
+      setCoachBusy(false);
+    }
+  };
+
+  const handleClearCoach = async () => {
+    await db.coachMessages.clear();
+    await refreshAll();
+    showToast('已清空 AI 家教对话记录');
+  };
+
+  const handleSaveFlashcardFromChat = async (
+    question: string,
+    answer: string,
+    itemId?: string,
+    itemTitle?: string
+  ) => {
     const now = Date.now();
+    const fallbackItem = items[0];
     const card: Flashcard = {
       id: uid('card'),
-      itemId: selectedItem.id,
-      itemTitle: selectedItem.title,
+      itemId: itemId || fallbackItem?.id || 'coach-note',
+      itemTitle: itemTitle || 'AI 辅导家教 · 错题与重点',
       front: question,
       back: answer,
       easeFactor: 2.5,
@@ -320,7 +381,7 @@ export function App() {
     };
     await db.flashcards.put(card);
     await refreshAll();
-    showToast('已将该问答加入每日复习闪卡');
+    showToast('已加入每日间隔复习闪卡');
   };
 
   const handleSaveNewItem = async (item: StudyItem, immediateTemplateId?: string) => {
@@ -446,7 +507,7 @@ export function App() {
                 setMobileDetailOpen(false);
               }}
             >
-              <Inbox size={15} />
+              <Inbox size={14} />
               <span>收集箱</span>
               <span className="nav-muted-count">{items.length}</span>
             </button>
@@ -458,9 +519,20 @@ export function App() {
               className={`top-nav-btn ${activeTab === 'review' ? 'active' : ''}`}
               onClick={() => setActiveTab('review')}
             >
-              <Layers size={15} />
-              <span>每日复习</span>
+              <Layers size={14} />
+              <span>复习</span>
               {dueCount > 0 && <span className="nav-due-badge">{dueCount}</span>}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'coach'}
+              className={`top-nav-btn ${activeTab === 'coach' ? 'active' : ''}`}
+              onClick={() => setActiveTab('coach')}
+            >
+              <GraduationCap size={14} />
+              <span>AI 家教</span>
             </button>
 
             <button
@@ -470,8 +542,8 @@ export function App() {
               className={`top-nav-btn ${activeTab === 'settings' ? 'active' : ''}`}
               onClick={() => setActiveTab('settings')}
             >
-              <Settings size={15} />
-              <span>设置与模板</span>
+              <Settings size={14} />
+              <span>设置</span>
             </button>
           </nav>
 
@@ -687,6 +759,27 @@ export function App() {
           />
         )}
 
+        {activeTab === 'coach' && (
+          <CoachView
+            items={items}
+            flashcards={flashcards}
+            dueCount={dueCount}
+            messages={coachMessages}
+            busy={coachBusy}
+            error={coachError}
+            providerLabel={providerChipText}
+            onSend={handleSendCoach}
+            onClearHistory={handleClearCoach}
+            onSaveAsFlashcard={(q, a) => handleSaveFlashcardFromChat(q, a)}
+            onJumpToReview={() => setActiveTab('review')}
+            onOpenItem={(itemId) => {
+              setSelectedItemId(itemId);
+              setActiveTab('inbox');
+              setMobileDetailOpen(true);
+            }}
+          />
+        )}
+
         {activeTab === 'settings' && (
           <SettingsView
             settings={settings}
@@ -723,7 +816,9 @@ export function App() {
           providerLabel={providerChipText}
           onAsk={handleAskQuestion}
           onClearHistory={handleClearQA}
-          onSaveAsFlashcard={handleSaveQAFlashcard}
+          onSaveAsFlashcard={(q, a) =>
+            handleSaveFlashcardFromChat(q, a, selectedItem.id, selectedItem.title)
+          }
           onClose={() => setQaOpen(false)}
         />
       )}
