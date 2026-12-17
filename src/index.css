@@ -3629,6 +3629,429 @@ html[data-theme='dark'] .note-highlight {
   background-size: 20px 20px;
 }
 
+/* ============================================================================
+ * v1.8 Notes+ (笔记+) Continuous PDF Annotation Studio & Silky Dual-Layer Ink
+ * ========================================================================== */
+
+.inbox-layout.is-focus-mode .inbox-list-pane {
+  display: none !important;
+}
+
+.detail-sheet.is-wide-canvas {
+  max-width: 960px;
+}
+
+.detail-wrap.is-focus-mode .detail-scroll {
+  padding-top: 12px;
+}
+
+.latex-title-block.is-slim {
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+}
+
+/* Sticky Floating Notes+ Pen Dock */
+.np-dock-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 18;
+  padding: 8px 14px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  justify-content: center;
+}
+
+.np-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px 8px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-sm);
+}
+
+.np-dock::-webkit-scrollbar {
+  display: none;
+}
+
+.np-dock-section {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.np-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--border-hairline);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.np-tool-btn {
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+
+.np-tool-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.np-tool-btn.active {
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font-weight: 600;
+}
+
+.np-size-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease;
+}
+
+.np-size-btn:hover {
+  background: var(--bg-subtle);
+}
+
+.np-size-btn.active {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1.5px var(--ink-primary);
+}
+
+.np-size-dot {
+  border-radius: var(--radius-full);
+  background: var(--ink-primary);
+  display: block;
+}
+
+.np-swatches {
+  gap: 5px;
+  padding: 0 2px;
+}
+
+.np-chip-btn {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+
+.np-chip-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.np-chip-btn.active {
+  background: var(--bg-subtle);
+  border-color: var(--ink-primary);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+/* Continuous Multi-Page Notes+ PDF & Paper Stream */
+.np-pdf-workspace {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+}
+
+.np-paper-stream {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 14px 24px;
+  overflow-x: auto;
+}
+
+.np-paper-stream.is-image-stream {
+  background: var(--bg-subtle);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-hairline);
+}
+
+.np-page-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+}
+
+.np-page-unit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.np-page-sheet {
+  position: relative;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  max-width: 100%;
+}
+
+.np-page-sheet.is-text-paper {
+  background: var(--bg-surface);
+  width: 100%;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  border: 1px solid var(--border-hairline);
+}
+
+.np-text-paper-body {
+  width: 100%;
+  padding: 24px 26px 40px;
+}
+
+.pdf-page-placeholder {
+  position: absolute;
+  inset: 0;
+  min-width: 320px;
+  min-height: 440px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #fafaf9;
+  color: #71717a;
+  font-size: 13px;
+}
+
+.np-page-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.np-page-num {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.np-insert-anchor {
+  position: relative;
+}
+
+.np-insert-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  transition: all 0.14s ease;
+}
+
+.np-insert-btn:hover {
+  border-color: var(--ink-primary);
+  color: var(--ink-primary);
+}
+
+.np-insert-btn.is-danger:hover {
+  border-color: var(--status-danger);
+  color: var(--status-danger);
+}
+
+.np-insert-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  z-index: 25;
+}
+
+.np-insert-opt {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.np-insert-opt:hover {
+  background: var(--bg-subtle);
+}
+
+/* Dual-Layer Ink Canvas Stacking */
+.ink-overlay-canvas.is-static-layer {
+  z-index: 3;
+  pointer-events: none;
+}
+
+.ink-overlay-canvas.is-text-cursor {
+  cursor: text;
+}
+
+/* Inserted Study Note Paper Templates (always crisp light paper like Notes+) */
+.np-blank-paper {
+  background-color: #fffefb;
+  display: block;
+}
+
+.np-blank-paper.is-responsive-a4 {
+  width: min(760px, calc(100vw - 64px));
+  aspect-ratio: 1 / 1.414;
+}
+
+.np-blank-paper.is-lined {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 31px,
+    rgba(148, 163, 184, 0.28) 31px,
+    rgba(148, 163, 184, 0.28) 32px
+  );
+  background-position: 0 24px;
+}
+
+.np-blank-paper.is-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.np-blank-paper.is-dotted {
+  background-image: radial-gradient(rgba(100, 116, 139, 0.35) 1.1px, transparent 1.1px);
+  background-size: 22px 22px;
+}
+
+/* On-Page Floating Text / LaTeX Note Boxes (Notes+ Text Tool) */
+.pdf-text-note {
+  position: absolute;
+  z-index: 8;
+  min-width: 110px;
+  max-width: 320px;
+  padding: 4px 8px 6px;
+  border-radius: 8px;
+  background: rgba(255, 253, 240, 0.88);
+  border: 1px solid rgba(24, 24, 27, 0.14);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+  backdrop-filter: blur(4px);
+  user-select: text;
+}
+
+.pdf-text-note.is-editing {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: var(--ink-primary);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+
+.pdf-text-note-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+  opacity: 0.45;
+  transition: opacity 0.14s ease;
+}
+
+.pdf-text-note:hover .pdf-text-note-bar,
+.pdf-text-note.is-editing .pdf-text-note-bar {
+  opacity: 1;
+}
+
+.pdf-text-drag-handle {
+  cursor: grab;
+  color: #52525b;
+  display: inline-flex;
+  align-items: center;
+  touch-action: none;
+}
+
+.pdf-text-drag-handle:active {
+  cursor: grabbing;
+}
+
+.pdf-text-del-btn {
+  color: #71717a;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pdf-text-del-btn:hover {
+  color: #dc2626;
+}
+
+.pdf-text-input {
+  width: 100%;
+  min-width: 150px;
+  border: none;
+  outline: none;
+  resize: both;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: inherit;
+  line-height: 1.5;
+}
+
+.pdf-text-display {
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pdf-text-placeholder {
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+
 
 
 

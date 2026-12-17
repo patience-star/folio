@@ -39,6 +39,16 @@ export interface MediaBlobRecord {
   createdAt: number;
 }
 
+export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dotted';
+
+export interface InsertedPage {
+  id: string;
+  /** 1-based PDF page after which this note page is inserted (0 = before page 1) */
+  afterPdfPage: number;
+  template: PaperTemplate;
+  createdAt: number;
+}
+
 export interface StudyItem {
   id: string;
   title: string;
@@ -51,6 +61,8 @@ export interface StudyItem {
   mediaFileName?: string;
   /** v1.6: Multiple images, large PDFs, DOCX/PPTX/EPUB, or audio attachments */
   attachments?: MediaAttachmentMeta[];
+  /** v1.8: Notes+-style blank/lined/grid study pages inserted right inside PDFs */
+  insertedPages?: InsertedPage[];
   tags: string[];
   status: ItemStatus;
   starred: boolean;
@@ -150,7 +162,7 @@ export interface CoachMessage {
   createdAt: number;
 }
 
-export type InkTool = 'highlighter' | 'pen' | 'eraser';
+export type InkTool = 'fountain' | 'pen' | 'highlighter' | 'text' | 'eraser' | 'hand';
 
 export interface InkPoint {
   /** Normalized [0..1] coordinate relative to canvas width */
@@ -164,11 +176,27 @@ export interface InkPoint {
 export interface InkStroke {
   id: string;
   tool: 'highlighter' | 'pen';
+  /** Fine-grained pen rendering style (v1.8 Notes+ engine) */
+  penStyle?: 'fountain' | 'ballpoint' | 'highlighter';
   color: string;
   /** Stroke width normalized relative to canvas width */
   width: number;
   opacity: number;
+  /** False when captured with real Apple Pencil / hardware stylus pressure */
+  simulatedPressure?: boolean;
+  /** True when auto-snapped into a crisp straight line */
+  straight?: boolean;
   points: InkPoint[];
+}
+
+export interface TextNoteBox {
+  id: string;
+  /** Normalized [0..1] position on the page */
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  fontSize: number;
 }
 
 export interface AnnotationLayer {
@@ -177,6 +205,8 @@ export interface AnnotationLayer {
   itemId: string;
   targetKey: string;
   strokes: InkStroke[];
+  /** On-page floating text/LaTeX notes placed directly on PDF/image pages */
+  textBoxes?: TextNoteBox[];
   updatedAt: number;
 }
 

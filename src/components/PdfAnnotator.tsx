@@ -1,25 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ChevronLeft,
-  ChevronRight,
   Download,
+  FilePlus2,
   FileText,
   Loader2,
+  Trash2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { InkStroke } from '../types';
+import type {
+  AnnotationLayer,
+  InkStroke,
+  InsertedPage,
+  PaperTemplate,
+  TextNoteBox,
+} from '../types';
+import type { InkToolbarState } from '../lib/ink';
 import { formatFileSize } from '../lib/media';
-import { AnnotatableSurface } from './AnnotatableSurface';
-
-interface PdfAnnotatorProps {
-  blob: Blob;
-  fileName: string;
-  sizeBytes: number;
-  downloadUrl: string;
-  annotationsByKey: Record<string, InkStroke[]>;
-  onSaveStrokes: (targetKey: string, nextStrokes: InkStroke[]) => void | Promise<void>;
-}
+import { InkPageOverlay } from './InkPageOverlay';
 
 interface PdfDocLike {
   numPages: number;
@@ -31,97 +29,71 @@ interface PdfDocLike {
       canvas: HTMLCanvasElement;
     }) => { promise: Promise<void>; cancel: () => void };
   }>;
-  destroy: () => Promise<void>;
+  destroy?: () => Promise<void>;
 }
 
-/**
- * In-app high-DPI PDF page viewer with per-page Apple Pencil / stylus ink annotation layer.
- */
-export function PdfAnnotator({
-  blob,
-  fileName,
-  sizeBytes,
-  downloadUrl,
-  annotationsByKey,
-  onSaveStrokes,
-}: PdfAnnotatorProps) {
-  const [pdfDoc, setPdfDoc] = useState<PdfDocLike | null>(null);
-  const [numPages, setNumPages] = useState(0);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [zoom, setZoom] = useState(1);
-  const [loadingDoc, setLoadingDoc] = useState(true);
-  const [renderingPage, setRenderingPage] = useState(false);
-  const [error, setError] = useState('');
+interface PdfPageCanvasProps {
+  pdfDoc: PdfDocLike;
+  pageNumber: number;
+  targetWidth: number;
+  zoom: number;
+  layer?: AnnotationLayer;
+  toolbar: InkToolbarState;
+  onCommitLayer: (
+    targetKey: string,
+    nextStrokes: InkStroke[],
+    nextTextBoxes: TextNoteBox[]
+  ) => void;
+  onInsertAfter: (afterPage: number, template: PaperTemplate) => void;
+}
 
+function PdfPageCard({
+  pdfDoc,
+  pageNumber,
+  targetWidth,
+  zoom,
+  layer,
+  toolbar,
+  onCommitLayer,
+  onInsertAfter,
+}: PdfPageCanvasProps) {
+  const [visible, setVisible] = useState(pageNumber <= 3);
+  const [rendered, setRendered] = useState(false);
+  const [insertMenuOpen, setInsertMenuOpen] = useState(false);
+
+  const cardRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
 
-  // Load PDF document from IndexedDB Blob via pdfjs-dist
+  // Lazy-activate pages within 700px of viewport for buttery smooth scrolling on large PDFs
   useEffect(() => {
-    let active = true;
-    let loadingTaskRef: { destroy?: () => Promise<void> } | null = null;
-    let loadedDoc: (PdfDocLike & { destroy?: () => Promise<void> }) | null = null;
-
-    (async () => {
-      try {
-        const buffer = await blob.arrayBuffer();
-        const pdfjsLib = await import('pdfjs-dist');
-        pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-          'pdfjs-dist/build/pdf.worker.min.mjs',
-          import.meta.url
-        ).toString();
-
-        const task = pdfjsLib.getDocument({ data: buffer.slice(0) });
-        loadingTaskRef = task as unknown as { destroy?: () => Promise<void> };
-        const doc = (await task.promise) as unknown as PdfDocLike & { destroy?: () => Promise<void> };
-        if (!active) {
-          if (typeof doc.destroy === 'function') void doc.destroy();
-          return;
+    const el = cardRef.current;
+    if (!el || visible) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          io.disconnect();
         }
-        loadedDoc = doc;
-        setPdfDoc(doc);
-        setNumPages(doc.numPages);
-        setCurrentPage(1);
-        setError('');
-      } catch (err) {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'PDF 预览加载失败，可点击右侧下载原件查看。');
-        }
-      } finally {
-        if (active) setLoadingDoc(false);
-      }
-    })();
+      },
+      { rootMargin: '700px 0px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visible]);
 
-    return () => {
-      active = false;
-      try {
-        if (loadedDoc && typeof loadedDoc.destroy === 'function') {
-          void loadedDoc.destroy();
-        } else if (loadingTaskRef && typeof loadingTaskRef.destroy === 'function') {
-          void loadingTaskRef.destroy();
-        }
-      } catch {
-        // ignore cleanup errors on rapid unmount
-      }
-    };
-  }, [blob]);
-
-  // Render active page at crisp Retina DPI
   useEffect(() => {
-    if (!pdfDoc || !canvasRef.current) return;
+    if (!visible || !canvasRef.current) return;
     let cancelled = false;
-    let activeRenderTask: { promise: Promise<void>; cancel: () => void } | null = null;
+    let renderTask: { promise: Promise<void>; cancel: () => void } | null = null;
 
     Promise.resolve().then(async () => {
       if (cancelled || !canvasRef.current) return;
-      setRenderingPage(true);
       try {
-        const page = await pdfDoc.getPage(currentPage);
+        const page = await pdfDoc.getPage(pageNumber);
         if (cancelled || !canvasRef.current) return;
 
-        const containerWidth = Math.max(280, (containerRef.current?.clientWidth || 720) - 2);
         const baseViewport = page.getViewport({ scale: 1 });
-        const fitScale = Math.min(2.2, containerWidth / baseViewport.width);
+        const fitScale = Math.min(2.2, Math.max(260, targetWidth) / baseViewport.width);
         const displayScale = fitScale * zoom;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
@@ -137,92 +109,239 @@ export function PdfAnnotator({
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
 
-        activeRenderTask = page.render({
+        renderTask = page.render({
           canvasContext: ctx,
           viewport: renderViewport,
           canvas,
         });
-        await activeRenderTask.promise;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        if (!cancelled && !msg.toLowerCase().includes('cancel')) {
-          setError('渲染当前 PDF 页面失败，请切换页码重试。');
-        }
-      } finally {
-        if (!cancelled) setRenderingPage(false);
+        await renderTask.promise;
+        if (!cancelled) setRendered(true);
+      } catch {
+        // ignore cancellation on rapid zoom
       }
     });
 
     return () => {
       cancelled = true;
-      if (activeRenderTask) {
+      if (renderTask) {
         try {
-          activeRenderTask.cancel();
+          renderTask.cancel();
         } catch {
           // ignore
         }
       }
     };
-  }, [pdfDoc, currentPage, zoom]);
+  }, [pdfDoc, pageNumber, targetWidth, zoom, visible]);
 
-  const targetKey = `pdf:page-${currentPage}`;
-  const currentStrokes = annotationsByKey[targetKey] || [];
-
-  // Count how many pages have annotations
-  const annotatedPageCount = Object.keys(annotationsByKey).filter(
-    (k) => k.startsWith('pdf:page-') && (annotationsByKey[k]?.length || 0) > 0
-  ).length;
+  const targetKey = `pdf:page-${pageNumber}`;
+  const strokes = layer?.strokes || [];
+  const textBoxes = layer?.textBoxes || [];
+  const markCount = strokes.length + textBoxes.length;
 
   return (
-    <section className="pdf-reader-shell" aria-label={`PDF 预览与圈画：${fileName}`}>
-      {/* Top PDF Control Header */}
+    <div className="np-page-unit" ref={cardRef}>
+      <div className="np-page-sheet">
+        <InkPageOverlay
+          targetKey={targetKey}
+          strokes={strokes}
+          textBoxes={textBoxes}
+          toolbar={toolbar}
+          lightPaper
+          onCommitLayer={onCommitLayer}
+        >
+          <div className="pdf-canvas-wrap">
+            <canvas ref={canvasRef} className="pdf-page-canvas" />
+            {!rendered && (
+              <div className="pdf-page-placeholder">
+                <Loader2 size={18} className="spin" />
+                <span>第 {pageNumber} 页</span>
+              </div>
+            )}
+          </div>
+        </InkPageOverlay>
+      </div>
+
+      {/* Subtle page footer + Notes+-style insert blank note page trigger */}
+      <div className="np-page-footer">
+        <span className="np-page-num">
+          第 {pageNumber} 页{markCount > 0 ? ` · ${markCount} 处批注` : ''}
+        </span>
+
+        <div className="np-insert-anchor">
+          <button
+            type="button"
+            className="np-insert-btn"
+            onClick={() => setInsertMenuOpen((v) => !v)}
+            title="在此页后插入一页空白/横线/点阵笔记纸（像笔记+一样扩展推导）"
+          >
+            <FilePlus2 size={12} />
+            <span>插入笔记页</span>
+          </button>
+
+          {insertMenuOpen && (
+            <div className="np-insert-menu" role="menu">
+              {(
+                [
+                  ['lined', '横线纸'],
+                  ['dotted', '点阵纸'],
+                  ['grid', '方格纸'],
+                  ['blank', '纯白纸'],
+                ] as const
+              ).map(([tpl, label]) => (
+                <button
+                  key={tpl}
+                  type="button"
+                  role="menuitem"
+                  className="np-insert-opt"
+                  onClick={() => {
+                    onInsertAfter(pageNumber, tpl);
+                    setInsertMenuOpen(false);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface PdfAnnotatorProps {
+  blob: Blob;
+  fileName: string;
+  sizeBytes: number;
+  downloadUrl: string;
+  layersByKey: Record<string, AnnotationLayer>;
+  insertedPages: InsertedPage[];
+  toolbar: InkToolbarState;
+  onCommitLayer: (
+    targetKey: string,
+    nextStrokes: InkStroke[],
+    nextTextBoxes: TextNoteBox[]
+  ) => void;
+  onInsertPage: (afterPdfPage: number, template: PaperTemplate) => void;
+  onDeleteInsertedPage: (pageId: string) => void;
+}
+
+/**
+ * Notes+ (笔记+) style continuous vertical multi-page PDF workspace:
+ * - Renders all PDF pages smoothly in a continuous paper stack (lazy via IntersectionObserver)
+ * - Supports inserting lined / dotted / grid / blank study note pages right between PDF pages
+ * - Shares a single unified floating NotesPlusToolbar with zero-latency stylus ink & text boxes
+ */
+export function PdfAnnotator({
+  blob,
+  fileName,
+  sizeBytes,
+  downloadUrl,
+  layersByKey,
+  insertedPages,
+  toolbar,
+  onCommitLayer,
+  onInsertPage,
+  onDeleteInsertedPage,
+}: PdfAnnotatorProps) {
+  const [pdfDoc, setPdfDoc] = useState<PdfDocLike | null>(null);
+  const [numPages, setNumPages] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const [stageWidth, setStageWidth] = useState(760);
+  const [loadingDoc, setLoadingDoc] = useState(true);
+  const [error, setError] = useState('');
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  // Track container width for crisp responsive page fitting
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.max(280, Math.min(920, el.clientWidth - 28));
+      setStageWidth(w);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Load PDF document from IndexedDB Blob
+  useEffect(() => {
+    let active = true;
+    let loadingTaskRef: { destroy?: () => Promise<void> } | null = null;
+    let loadedDoc: PdfDocLike | null = null;
+
+    (async () => {
+      try {
+        const buffer = await blob.arrayBuffer();
+        const pdfjsLib = await import('pdfjs-dist');
+        pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+          'pdfjs-dist/build/pdf.worker.min.mjs',
+          import.meta.url
+        ).toString();
+
+        const task = pdfjsLib.getDocument({ data: buffer.slice(0) });
+        loadingTaskRef = task as unknown as { destroy?: () => Promise<void> };
+        const doc = (await task.promise) as unknown as PdfDocLike;
+        if (!active) {
+          if (typeof doc.destroy === 'function') void doc.destroy();
+          return;
+        }
+        loadedDoc = doc;
+        setPdfDoc(doc);
+        setNumPages(doc.numPages);
+        setError('');
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'PDF 加载失败，可点击右侧下载原件查看。');
+        }
+      } finally {
+        if (active) setLoadingDoc(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+      try {
+        if (loadedDoc && typeof loadedDoc.destroy === 'function') {
+          void loadedDoc.destroy();
+        } else if (loadingTaskRef && typeof loadingTaskRef.destroy === 'function') {
+          void loadingTaskRef.destroy();
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    };
+  }, [blob]);
+
+  const pageNumbers = Array.from({ length: numPages }, (_, i) => i + 1);
+
+  return (
+    <section className="np-pdf-workspace" aria-label={`PDF 笔记工作台：${fileName}`}>
+      {/* Slim Header Bar: filename, page count, zoom, download */}
       <div className="pdf-reader-bar">
         <div className="attachment-file-meta">
           <FileText size={15} />
           <span className="attachment-file-name" title={fileName}>
             {fileName}
           </span>
-          <span className="attachment-file-size">{formatFileSize(sizeBytes)}</span>
-          {annotatedPageCount > 0 && (
-            <span className="ink-count-badge">已批注 {annotatedPageCount} 页</span>
-          )}
+          <span className="attachment-file-size">
+            {numPages > 0 ? `共 ${numPages} 页 · ` : ''}
+            {formatFileSize(sizeBytes)}
+          </span>
         </div>
 
         <div className="pdf-controls">
-          {numPages > 0 && (
-            <div className="pdf-pager">
-              <button
-                type="button"
-                className="ink-icon-btn"
-                disabled={currentPage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                aria-label="上一页"
-              >
-                <ChevronLeft size={15} />
-              </button>
-              <span className="pdf-page-indicator">
-                {currentPage} / {numPages}
-              </span>
-              <button
-                type="button"
-                className="ink-icon-btn"
-                disabled={currentPage >= numPages}
-                onClick={() => setCurrentPage((p) => Math.min(numPages, p + 1))}
-                aria-label="下一页"
-              >
-                <ChevronRight size={15} />
-              </button>
-            </div>
-          )}
-
           <div className="pdf-zoom-group">
             <button
               type="button"
               className="ink-icon-btn"
               disabled={zoom <= 0.75}
-              onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))}
-              aria-label="缩小"
-              title="缩小"
+              onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.15).toFixed(2))))}
+              aria-label="缩小页面"
+              title="缩小页面"
             >
               <ZoomOut size={14} />
             </button>
@@ -230,10 +349,10 @@ export function PdfAnnotator({
             <button
               type="button"
               className="ink-icon-btn"
-              disabled={zoom >= 2}
-              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.25).toFixed(2))))}
-              aria-label="放大"
-              title="放大"
+              disabled={zoom >= 1.9}
+              onClick={() => setZoom((z) => Math.min(1.9, Number((z + 0.15).toFixed(2))))}
+              aria-label="放大页面"
+              title="放大页面"
             >
               <ZoomIn size={14} />
             </button>
@@ -253,29 +372,72 @@ export function PdfAnnotator({
 
       {error && <div className="notice-banner error">{error}</div>}
 
-      {/* Page Canvas + Stylus Ink Layer */}
-      <div className="pdf-viewport-scroll" ref={containerRef}>
-        {loadingDoc ? (
+      {/* Continuous Vertical Paper Stack (Notes+ Style) */}
+      <div className="np-paper-stream" ref={viewportRef}>
+        {loadingDoc || !pdfDoc ? (
           <div className="pdf-loading-box">
             <Loader2 size={20} className="spin" />
-            <span>正在渲染 PDF 页面…</span>
+            <span>正在加载 PDF 页面…</span>
           </div>
         ) : (
-          <AnnotatableSurface
-            targetKey={targetKey}
-            strokes={currentStrokes}
-            onSaveStrokes={onSaveStrokes}
-            label={`PDF 第 ${currentPage} 页`}
-          >
-            <div className="pdf-canvas-wrap">
-              <canvas ref={canvasRef} className="pdf-page-canvas" />
-              {renderingPage && (
-                <div className="pdf-page-spinner">
-                  <Loader2 size={16} className="spin" />
-                </div>
-              )}
-            </div>
-          </AnnotatableSurface>
+          pageNumbers.map((pageNum) => {
+            const extraAfter = insertedPages.filter((p) => p.afterPdfPage === pageNum);
+            return (
+              <div key={`pdf-group-${pageNum}`} className="np-page-group">
+                <PdfPageCard
+                  pdfDoc={pdfDoc}
+                  pageNumber={pageNum}
+                  targetWidth={stageWidth}
+                  zoom={zoom}
+                  layer={layersByKey[`pdf:page-${pageNum}`]}
+                  toolbar={toolbar}
+                  onCommitLayer={onCommitLayer}
+                  onInsertAfter={onInsertPage}
+                />
+
+                {extraAfter.map((extra) => {
+                  const extraKey = `extra:${extra.id}`;
+                  const extraLayer = layersByKey[extraKey];
+                  const pageW = Math.round(stageWidth * zoom);
+                  const pageH = Math.round(pageW * 1.414);
+                  return (
+                    <div key={extra.id} className="np-page-unit">
+                      <div className="np-page-sheet">
+                        <InkPageOverlay
+                          targetKey={extraKey}
+                          strokes={extraLayer?.strokes || []}
+                          textBoxes={extraLayer?.textBoxes || []}
+                          toolbar={toolbar}
+                          lightPaper
+                          onCommitLayer={onCommitLayer}
+                        >
+                          <div
+                            className={`np-blank-paper is-${extra.template}`}
+                            style={{ width: `${pageW}px`, height: `${pageH}px` }}
+                            aria-label="插入的手写笔记页"
+                          />
+                        </InkPageOverlay>
+                      </div>
+                      <div className="np-page-footer">
+                        <span className="np-page-num">
+                          插入笔记页（{extra.template === 'lined' ? '横线' : extra.template === 'dotted' ? '点阵' : extra.template === 'grid' ? '方格' : '纯白'}）
+                        </span>
+                        <button
+                          type="button"
+                          className="np-insert-btn is-danger"
+                          onClick={() => onDeleteInsertedPage(extra.id)}
+                          title="删除此插入笔记页"
+                        >
+                          <Trash2 size={12} />
+                          <span>删除此页</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })
         )}
       </div>
     </section>

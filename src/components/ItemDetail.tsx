@@ -1,29 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Bold,
   Check,
-  CheckSquare,
   ChevronDown,
   ChevronUp,
-  Columns2,
   Download,
   ExternalLink,
-  Eye,
+  FilePlus2,
   FileText,
-  Heading2,
-  Highlighter,
   Layers,
   Loader2,
   MessageCircleQuestion,
   Mic,
   Paperclip,
-  PenLine,
   PenTool,
   Plus,
-  Quote,
   RotateCcw,
-  Sigma,
   Sparkles,
   Star,
   Trash2,
@@ -34,17 +26,23 @@ import type {
   AnnotationLayer,
   Flashcard,
   InkStroke,
+  InsertedPage,
+  PaperTemplate,
   StudyItem,
   StudyOutput,
+  TextNoteBox,
 } from '../types';
+import { DEFAULT_INK_TOOLBAR, type InkToolbarState } from '../lib/ink';
 import { InlineRichText, MarkdownView } from './MarkdownView';
-import { AnnotatableSurface } from './AnnotatableSurface';
+import { NotesPlusToolbar } from './NotesPlusToolbar';
+import { InkPageOverlay } from './InkPageOverlay';
 import { PdfAnnotator } from './PdfAnnotator';
 import {
   exportItemToMarkdown,
   getAnnotationsForItem,
   getMediaBlobsForItem,
   saveAnnotationLayer,
+  uid,
 } from '../lib/db';
 import { formatFileSize } from '../lib/media';
 
@@ -57,15 +55,15 @@ interface ItemDetailProps {
   organizingTemplateId: string | null;
   aiError: string | null;
   isBridgeMode: boolean;
-  startInEditMode?: boolean;
+  focusMode: boolean;
+  onToggleFocus: () => void;
   onBack: () => void;
   onToggleStar: (item: StudyItem) => void;
   onDelete: (itemId: string) => void;
   onUpdateItem: (
     itemId: string,
-    patch: Partial<Pick<StudyItem, 'title' | 'rawContent' | 'tags'>>
+    patch: Partial<Pick<StudyItem, 'title' | 'tags' | 'insertedPages'>>
   ) => Promise<void>;
-  onUpdateOutputMarkdown: (outputId: string, markdown: string) => Promise<void>;
   onAnnotationSaved: () => void;
   onRunTemplate: (item: StudyItem, template: AITemplate) => Promise<void>;
   onOpenBridge: (item: StudyItem, template: AITemplate) => void;
@@ -83,6 +81,14 @@ interface LoadedMediaEntry {
   url: string;
 }
 
+interface HistorySnapshot {
+  targetKey: string;
+  prevStrokes: InkStroke[];
+  prevTextBoxes: TextNoteBox[];
+  nextStrokes: InkStroke[];
+  nextTextBoxes: TextNoteBox[];
+}
+
 export function ItemDetail({
   item,
   outputs,
@@ -92,12 +98,12 @@ export function ItemDetail({
   organizingTemplateId,
   aiError,
   isBridgeMode,
-  startInEditMode = false,
+  focusMode,
+  onToggleFocus,
   onBack,
   onToggleStar,
   onDelete,
   onUpdateItem,
-  onUpdateOutputMarkdown,
   onAnnotationSaved,
   onRunTemplate,
   onOpenBridge,
@@ -112,21 +118,14 @@ export function ItemDetail({
   const [tabPref, setTabPref] = useState<{ itemId: string; outputCount: number; tab: string } | null>(
     null
   );
+  const [toolbar, setToolbar] = useState<InkToolbarState>(DEFAULT_INK_TOOLBAR);
 
-  // Note-taking editor state (keyed by itemId/tab so switching notes stays clean without effect setState)
-  const [editState, setEditState] = useState<{
-    key: string;
-    active: boolean;
-    split: boolean;
-    draft: string;
-    dirty: boolean;
-  }>(() => ({
-    key: `${item.id}::source`,
-    active: startInEditMode,
-    split: false,
-    draft: item.rawContent,
-    dirty: false,
-  }));
+  // Per-item undo / redo history stack
+  const [history, setHistory] = useState<{
+    itemId: string;
+    undo: HistorySnapshot[];
+    redo: HistorySnapshot[];
+  }>({ itemId: item.id, undo: [], redo: [] });
 
   const [titleEdit, setTitleEdit] = useState<{ itemId: string; editing: boolean; value: string }>({
     itemId: '',
@@ -135,20 +134,18 @@ export function ItemDetail({
   });
   const [addingTag, setAddingTag] = useState(false);
   const [newTagInput, setNewTagInput] = useState('');
-  const [showSketchPad, setShowSketchPad] = useState(false);
-  const [savingNote, setSavingNote] = useState(false);
 
   const [loadedMedia, setLoadedMedia] = useState<{
     itemId: string;
     entries: LoadedMediaEntry[];
   }>({ itemId: '', entries: [] });
 
-  const [loadedAnnotations, setLoadedAnnotations] = useState<{
+  const [loadedLayers, setLoadedLayers] = useState<{
     itemId: string;
-    byKey: Record<string, InkStroke[]>;
+    byKey: Record<string, AnnotationLayer>;
   }>({ itemId: '', byKey: {} });
 
-  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const layersRef = useRef<Record<string, AnnotationLayer>>({});
 
   // Load binary mediaBlobs (PDFs / audio / docs)
   useEffect(() => {
@@ -184,20 +181,24 @@ export function ItemDetail({
     };
   }, [item.id]);
 
-  // Load saved vector ink annotations for this item
+  // Load saved vector ink + text-box annotation layers
   useEffect(() => {
     let active = true;
     getAnnotationsForItem(item.id)
       .then((layers) => {
         if (!active) return;
-        const map: Record<string, InkStroke[]> = {};
+        const map: Record<string, AnnotationLayer> = {};
         for (const l of layers) {
-          map[l.targetKey] = l.strokes;
+          map[l.targetKey] = l;
         }
-        setLoadedAnnotations({ itemId: item.id, byKey: map });
+        layersRef.current = map;
+        setLoadedLayers({ itemId: item.id, byKey: map });
       })
       .catch(() => {
-        if (active) setLoadedAnnotations({ itemId: item.id, byKey: {} });
+        if (active) {
+          layersRef.current = {};
+          setLoadedLayers({ itemId: item.id, byKey: {} });
+        }
       });
 
     return () => {
@@ -210,18 +211,15 @@ export function ItemDetail({
     [loadedMedia, item.id]
   );
 
-  const annotationsByKey = useMemo(
-    () => (loadedAnnotations.itemId === item.id ? loadedAnnotations.byKey : {}),
-    [loadedAnnotations, item.id]
+  const layersByKey = useMemo(
+    () => (loadedLayers.itemId === item.id ? loadedLayers.byKey : {}),
+    [loadedLayers, item.id]
   );
 
-  const hasVisualMedia = useMemo(() => {
-    return (
-      item.sourceType === 'pdf' ||
-      item.sourceType === 'image' ||
-      itemMediaBlobs.some((m) => m.mimeType === 'application/pdf')
-    );
-  }, [item.sourceType, itemMediaBlobs]);
+  const itemHistory = useMemo(
+    () => (history.itemId === item.id ? history : { itemId: item.id, undo: [], redo: [] }),
+    [history, item.id]
+  );
 
   const imageAttachments = useMemo(() => {
     const fromAttachments = (item.attachments || []).filter(
@@ -273,8 +271,11 @@ export function ItemDetail({
     [itemMediaBlobs]
   );
 
-  // If the item has visual PDF/image and no AI outputs yet (or just opened), default to 'source' so user sees the PDF/image immediately
-  const defaultTab = outputs.length > 0 && !startInEditMode ? outputs[0].id : 'source';
+  const hasPdfOrImages = pdfEntries.length > 0 || imageAttachments.length > 0;
+  const isBlankNotebook = !hasPdfOrImages && !item.rawContent.trim() && audioEntries.length === 0 && otherDocEntries.length === 0;
+
+  // Always default to 'source' (the Notes+ PDF/image/paper canvas) when visual media exists, or first output if organized text
+  const defaultTab = hasPdfOrImages || outputs.length === 0 ? 'source' : outputs[0].id;
   const activeTab =
     tabPref && tabPref.itemId === item.id && tabPref.outputCount === outputs.length
       ? tabPref.tab
@@ -285,129 +286,106 @@ export function ItemDetail({
   };
 
   const activeOutput = outputs.find((o) => o.id === activeTab);
-  const currentDocKey = `${item.id}::${activeTab}`;
-  const isEditableTab =
-    activeTab === 'source' || !activeOutput || activeOutput.format === 'markdown';
+  const isCanvasTab = activeTab === 'source' || !activeOutput;
 
-  const currentPersistedText =
-    activeTab === 'source' || !activeOutput ? item.rawContent : activeOutput.markdown || '';
+  const persistLayer = useCallback(
+    async (targetKey: string, nextStrokes: InkStroke[], nextTextBoxes: TextNoteBox[]) => {
+      const layer: AnnotationLayer = {
+        id: `${item.id}::${targetKey}`,
+        itemId: item.id,
+        targetKey,
+        strokes: nextStrokes,
+        textBoxes: nextTextBoxes,
+        updatedAt: Date.now(),
+      };
+      const updatedMap = { ...layersRef.current, [targetKey]: layer };
+      layersRef.current = updatedMap;
+      setLoadedLayers({ itemId: item.id, byKey: updatedMap });
+      await saveAnnotationLayer(layer);
+      onAnnotationSaved();
+    },
+    [item.id, onAnnotationSaved]
+  );
 
-  const isEditing =
-    editState.key === currentDocKey
-      ? editState.active
-      : startInEditMode && activeTab === 'source';
-  const isSplitView = editState.key === currentDocKey ? editState.split : false;
-  const editorDraft =
-    editState.key === currentDocKey ? editState.draft : currentPersistedText;
-  const isDirty = editState.key === currentDocKey ? editState.dirty : false;
+  const handleCommitLayer = useCallback(
+    (targetKey: string, nextStrokes: InkStroke[], nextTextBoxes: TextNoteBox[]) => {
+      const prevLayer = layersRef.current[targetKey];
+      const prevStrokes = prevLayer?.strokes || [];
+      const prevTextBoxes = prevLayer?.textBoxes || [];
 
-  const enterEditMode = (split = false) => {
-    setEditState({
-      key: currentDocKey,
-      active: true,
-      split,
-      draft: currentPersistedText,
-      dirty: false,
-    });
-  };
-
-  const handleSaveEditor = async () => {
-    if (!isEditableTab) return;
-    setSavingNote(true);
-    try {
-      if (activeTab === 'source' || !activeOutput) {
-        await onUpdateItem(item.id, { rawContent: editorDraft });
-      } else {
-        await onUpdateOutputMarkdown(activeOutput.id, editorDraft);
-      }
-      setEditState((prev) => ({ ...prev, dirty: false }));
-    } finally {
-      setSavingNote(false);
-    }
-  };
-
-  const handleExitEditMode = async () => {
-    if (isDirty) {
-      await handleSaveEditor();
-    }
-    setEditState({
-      key: currentDocKey,
-      active: false,
-      split: false,
-      draft: editorDraft,
-      dirty: false,
-    });
-  };
-
-  const applyFormatSnippet = (prefix: string, suffix = '', placeholder = '重点内容') => {
-    const el = editorRef.current;
-    const text = editorDraft;
-    if (!el) {
-      setEditState({
-        key: currentDocKey,
-        active: true,
-        split: isSplitView,
-        draft: `${text}${prefix}${placeholder}${suffix}`,
-        dirty: true,
+      setHistory((prev) => {
+        const baseUndo = prev.itemId === item.id ? prev.undo : [];
+        return {
+          itemId: item.id,
+          undo: [
+            ...baseUndo.slice(-39),
+            { targetKey, prevStrokes, prevTextBoxes, nextStrokes, nextTextBoxes },
+          ],
+          redo: [],
+        };
       });
-      return;
-    }
-    const start = el.selectionStart ?? text.length;
-    const end = el.selectionEnd ?? text.length;
-    const selected = text.slice(start, end) || placeholder;
-    const nextText = `${text.slice(0, start)}${prefix}${selected}${suffix}${text.slice(end)}`;
-    setEditState({
-      key: currentDocKey,
-      active: true,
-      split: isSplitView,
-      draft: nextText,
-      dirty: true,
-    });
-    window.requestAnimationFrame(() => {
-      el.focus();
-      const selStart = start + prefix.length;
-      el.setSelectionRange(selStart, selStart + selected.length);
-    });
-  };
 
-  // Reading mode one-tap highlight for selected text
-  const handleHighlightSelection = async () => {
-    const sel = window.getSelection()?.toString().trim();
-    if (!sel || sel.length < 2 || sel.includes('\n')) return;
-    const source = currentPersistedText;
-    const idx = source.indexOf(sel);
-    if (idx === -1) return;
-    // Avoid double-wrapping ==...==
-    const before = source.slice(Math.max(0, idx - 2), idx);
-    const after = source.slice(idx + sel.length, idx + sel.length + 2);
-    if (before === '==' && after === '==') return;
+      void persistLayer(targetKey, nextStrokes, nextTextBoxes);
+    },
+    [item.id, persistLayer]
+  );
 
-    const updated = `${source.slice(0, idx)}==${sel}==${source.slice(idx + sel.length)}`;
-    if (activeTab === 'source' || !activeOutput) {
-      await onUpdateItem(item.id, { rawContent: updated });
-    } else {
-      await onUpdateOutputMarkdown(activeOutput.id, updated);
-    }
-    window.getSelection()?.removeAllRanges();
-  };
-
-  const handleSaveStrokes = async (targetKey: string, nextStrokes: InkStroke[]) => {
-    setLoadedAnnotations((prev) => ({
+  const handleUndo = useCallback(() => {
+    const undoStack = itemHistory.undo;
+    if (!undoStack.length) return;
+    const last = undoStack[undoStack.length - 1];
+    setHistory({
       itemId: item.id,
-      byKey: {
-        ...(prev.itemId === item.id ? prev.byKey : {}),
-        [targetKey]: nextStrokes,
-      },
-    }));
-    const layer: AnnotationLayer = {
-      id: `${item.id}::${targetKey}`,
+      undo: undoStack.slice(0, -1),
+      redo: [...itemHistory.redo, last],
+    });
+    void persistLayer(last.targetKey, last.prevStrokes, last.prevTextBoxes);
+  }, [item.id, itemHistory, persistLayer]);
+
+  const handleRedo = useCallback(() => {
+    const redoStack = itemHistory.redo;
+    if (!redoStack.length) return;
+    const next = redoStack[redoStack.length - 1];
+    setHistory({
       itemId: item.id,
-      targetKey,
-      strokes: nextStrokes,
-      updatedAt: Date.now(),
+      undo: [...itemHistory.undo, next],
+      redo: redoStack.slice(0, -1),
+    });
+    void persistLayer(next.targetKey, next.nextStrokes, next.nextTextBoxes);
+  }, [item.id, itemHistory, persistLayer]);
+
+  // Keyboard shortcuts Ctrl/Cmd+Z & Ctrl/Cmd+Shift+Z for tablet keyboards / desktop
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+      }
     };
-    await saveAnnotationLayer(layer);
-    onAnnotationSaved();
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  const handleInsertPage = async (afterPdfPage: number, template: PaperTemplate) => {
+    const nextPage: InsertedPage = {
+      id: uid('pg'),
+      afterPdfPage,
+      template,
+      createdAt: Date.now(),
+    };
+    const nextList = [...(item.insertedPages || []), nextPage];
+    await onUpdateItem(item.id, { insertedPages: nextList });
+  };
+
+  const handleDeleteInsertedPage = async (pageId: string) => {
+    const nextList = (item.insertedPages || []).filter((p) => p.id !== pageId);
+    await onUpdateItem(item.id, { insertedPages: nextList });
   };
 
   const handleCommitTitle = async () => {
@@ -462,11 +440,19 @@ export function ItemDetail({
   };
 
   const isEditingTitle = titleEdit.editing && titleEdit.itemId === item.id;
-  const sketchStrokes = annotationsByKey['sketch:main'] || [];
-  const totalInkCount = Object.values(annotationsByKey).reduce((sum, arr) => sum + arr.length, 0);
+  const totalMarkCount = Object.values(layersByKey).reduce(
+    (sum, l) => sum + (l.strokes?.length || 0) + (l.textBoxes?.length || 0),
+    0
+  );
+
+  // Notebook pages for blank handwriting notebooks
+  const notebookPages: InsertedPage[] =
+    isBlankNotebook && !(item.insertedPages && item.insertedPages.length > 0)
+      ? [{ id: 'cover', afterPdfPage: 0, template: 'lined', createdAt: item.createdAt }]
+      : item.insertedPages || [];
 
   return (
-    <div className="detail-wrap">
+    <div className={`detail-wrap ${focusMode ? 'is-focus-mode' : ''}`}>
       <header className="detail-topbar">
         <div className="detail-topbar-left">
           <button
@@ -479,12 +465,12 @@ export function ItemDetail({
             <span>收集箱</span>
           </button>
           <span className={`status-dot-tag ${item.status}`}>
-            {item.status === 'organized' ? '已整理' : '笔记'}
+            {item.status === 'organized' ? '已整理' : '资料'}
           </span>
-          {totalInkCount > 0 && (
-            <span className="ink-count-badge" title="本篇含平板手写圈画">
+          {totalMarkCount > 0 && (
+            <span className="ink-count-badge" title="本篇含手写与批注">
               <PenTool size={11} />
-              <span>{totalInkCount} 笔批注</span>
+              <span>{totalMarkCount} 处笔记</span>
             </span>
           )}
           <span className="detail-date-stamp">{dateLabel}</span>
@@ -496,7 +482,7 @@ export function ItemDetail({
             className={`icon-btn ${aiPanelOpen ? 'is-active-tool' : ''}`}
             onClick={() => setAiPanelOpen((v) => !v)}
             aria-label="AI 模板整理"
-            title="展开 / 收起 AI 模板整理"
+            title="展开 / 收起 AI 整理模板"
           >
             <Sparkles size={16} />
           </button>
@@ -536,7 +522,7 @@ export function ItemDetail({
             type="button"
             className="icon-btn danger"
             onClick={() => {
-              if (window.confirm(`确定删除「${item.title}」及其批注、笔记和闪卡吗？`)) {
+              if (window.confirm(`确定删除「${item.title}」及其手写批注和闪卡吗？`)) {
                 onDelete(item.id);
               }
             }}
@@ -548,192 +534,204 @@ export function ItemDetail({
         </div>
       </header>
 
+      {/* Sticky Unified Notes+ Floating Pen Dock (always within reach while scrolling PDFs & images!) */}
+      {isCanvasTab && (
+        <div className="np-dock-sticky">
+          <NotesPlusToolbar
+            state={toolbar}
+            onChange={setToolbar}
+            canUndo={itemHistory.undo.length > 0}
+            canRedo={itemHistory.redo.length > 0}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            focusMode={focusMode}
+            onToggleFocus={onToggleFocus}
+          />
+        </div>
+      )}
+
       <div className="detail-scroll">
-        <div className="detail-sheet">
-          {/* Editable LaTeX Monograph Title Block */}
-          <header className="latex-title-block">
-            {isEditingTitle ? (
-              <input
-                type="text"
-                className="detail-heading-input"
-                value={titleEdit.value}
-                autoFocus
-                onChange={(e) => setTitleEdit({ ...titleEdit, value: e.target.value })}
-                onBlur={() => void handleCommitTitle()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleCommitTitle();
-                  if (e.key === 'Escape') setTitleEdit({ itemId: '', editing: false, value: '' });
-                }}
-              />
-            ) : (
-              <h1
-                className="detail-heading is-editable"
-                title="点击编辑标题"
-                onClick={() => setTitleEdit({ itemId: item.id, editing: true, value: item.title })}
-              >
-                {item.title}
-              </h1>
-            )}
-
-            <div className="detail-meta-strip">
-              {item.tags.map((tag) => (
-                <span key={tag} className="editorial-tag is-removable">
-                  <span>#{tag}</span>
-                  <button
-                    type="button"
-                    className="tag-remove-x"
-                    aria-label={`移除标签 ${tag}`}
-                    onClick={() => void handleRemoveTag(tag)}
-                  >
-                    <X size={10} />
-                  </button>
-                </span>
-              ))}
-
-              {addingTag ? (
+        <div className={`detail-sheet ${isCanvasTab ? 'is-wide-canvas' : ''}`}>
+          {/* Minimalist Title & Tags (hidden in focus mode for pure paper immersion) */}
+          {!focusMode && (
+            <header className="latex-title-block is-slim">
+              {isEditingTitle ? (
                 <input
                   type="text"
-                  className="inline-tag-input"
-                  placeholder="输入标签回车…"
-                  value={newTagInput}
+                  className="detail-heading-input"
+                  value={titleEdit.value}
                   autoFocus
-                  onChange={(e) => setNewTagInput(e.target.value)}
-                  onBlur={() => void handleAddTag()}
+                  onChange={(e) => setTitleEdit({ ...titleEdit, value: e.target.value })}
+                  onBlur={() => void handleCommitTitle()}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleAddTag();
-                    if (e.key === 'Escape') {
-                      setAddingTag(false);
-                      setNewTagInput('');
-                    }
+                    if (e.key === 'Enter') void handleCommitTitle();
+                    if (e.key === 'Escape') setTitleEdit({ itemId: '', editing: false, value: '' });
                   }}
                 />
               ) : (
-                <button
-                  type="button"
-                  className="editorial-tag is-interactive"
-                  onClick={() => setAddingTag(true)}
+                <h1
+                  className="detail-heading is-editable"
+                  title="点击重命名"
+                  onClick={() => setTitleEdit({ itemId: item.id, editing: true, value: item.title })}
                 >
-                  <Plus size={11} />
-                  <span>标签</span>
-                </button>
+                  {item.title}
+                </h1>
               )}
 
-              {cards.length > 0 && (
-                <button
-                  type="button"
-                  className="editorial-tag is-interactive"
-                  onClick={onJumpToReview}
-                >
-                  <Layers size={11} />
-                  <span>{cards.length} 张闪卡</span>
-                </button>
-              )}
-              {item.sourceUrl && (
-                <a
-                  href={item.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="editorial-tag is-interactive"
-                >
-                  <ExternalLink size={11} />
-                  <span>查看原文</span>
-                </a>
-              )}
-            </div>
-          </header>
-
-          {/* Compact Collapsible AI Organize Bar (never crowds PDF/note reading) */}
-          <section className={`ai-studio-strip ${aiPanelOpen ? 'is-expanded' : 'is-compact'}`} aria-label="AI 资料整理">
-            <div className="ai-studio-top">
-              <button
-                type="button"
-                className="ai-studio-toggle"
-                onClick={() => setAiPanelOpen((v) => !v)}
-              >
-                <Sparkles size={13} />
-                <span>AI 模板整理</span>
-                {aiPanelOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              </button>
-
-              {selectedTemplate && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  {!isBridgeMode && aiPanelOpen && (
+              <div className="detail-meta-strip">
+                {item.tags.map((tag) => (
+                  <span key={tag} className="editorial-tag is-removable">
+                    <span>#{tag}</span>
                     <button
                       type="button"
-                      className="tpl-chip"
-                      disabled={isBusy}
-                      title="不用 API Key，复制到免费 DeepSeek / 豆包 / ChatGPT 整理"
-                      onClick={() => onOpenBridge(item, selectedTemplate)}
+                      className="tag-remove-x"
+                      aria-label={`移除标签 ${tag}`}
+                      onClick={() => void handleRemoveTag(tag)}
                     >
-                      <span>网页桥接</span>
+                      <X size={10} />
                     </button>
-                  )}
+                  </span>
+                ))}
+
+                {addingTag ? (
+                  <input
+                    type="text"
+                    className="inline-tag-input"
+                    placeholder="输入标签回车…"
+                    value={newTagInput}
+                    autoFocus
+                    onChange={(e) => setNewTagInput(e.target.value)}
+                    onBlur={() => void handleAddTag()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleAddTag();
+                      if (e.key === 'Escape') {
+                        setAddingTag(false);
+                        setNewTagInput('');
+                      }
+                    }}
+                  />
+                ) : (
                   <button
                     type="button"
-                    className="ai-run-pill"
-                    disabled={isBusy}
-                    onClick={() => onRunTemplate(item, selectedTemplate)}
+                    className="editorial-tag is-interactive"
+                    onClick={() => setAddingTag(true)}
                   >
-                    {isBusy ? (
-                      <>
-                        <Loader2 size={13} className="spin" />
-                        <span>整理中…</span>
-                      </>
-                    ) : generatedByTemplate.has(selectedTemplate.id) ? (
-                      <>
-                        <RotateCcw size={12} />
-                        <span>重做「{selectedTemplate.shortName}」</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles size={12} />
-                        <span>{isBridgeMode ? `桥接「${selectedTemplate.shortName}」` : `生成「${selectedTemplate.shortName}」`}</span>
-                      </>
-                    )}
+                    <Plus size={11} />
+                    <span>标签</span>
                   </button>
-                </div>
-              )}
-            </div>
-
-            {aiPanelOpen && (
-              <>
-                <div className="template-grid">
-                  {templates.map((tpl) => {
-                    const existing = generatedByTemplate.get(tpl.id);
-                    const isSelected = selectedTemplate?.id === tpl.id;
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        className={`tpl-chip ${isSelected ? 'selected' : ''} ${
-                          existing ? 'generated' : ''
-                        }`}
-                        disabled={isBusy}
-                        title={tpl.description}
-                        onClick={() => {
-                          setSelectedTemplateId(tpl.id);
-                          if (existing) {
-                            setActiveTab(existing.id);
-                          }
-                        }}
-                      >
-                        {existing && <Check size={12} />}
-                        <span>{tpl.shortName || tpl.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {selectedTemplate && (
-                  <div className="ai-studio-hint">{selectedTemplate.description}</div>
                 )}
-              </>
-            )}
 
-            {aiError && <div className="notice-banner error">{aiError}</div>}
-          </section>
+                {cards.length > 0 && (
+                  <button
+                    type="button"
+                    className="editorial-tag is-interactive"
+                    onClick={onJumpToReview}
+                  >
+                    <Layers size={11} />
+                    <span>{cards.length} 张闪卡</span>
+                  </button>
+                )}
+                {item.sourceUrl && (
+                  <a
+                    href={item.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="editorial-tag is-interactive"
+                  >
+                    <ExternalLink size={11} />
+                    <span>查看原文</span>
+                  </a>
+                )}
+              </div>
+            </header>
+          )}
 
-          {/* Output Tabs + Note Mode Controls */}
-          <div className="output-tabs-bar">
+          {/* Optional Collapsible AI Organize Bar (only shown when expanded or when error) */}
+          {(aiPanelOpen || aiError) && (
+            <section className="ai-studio-strip" aria-label="AI 模板整理">
+              <div className="ai-studio-top">
+                <button
+                  type="button"
+                  className="ai-studio-toggle"
+                  onClick={() => setAiPanelOpen((v) => !v)}
+                >
+                  <Sparkles size={13} />
+                  <span>AI 模板整理</span>
+                  {aiPanelOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+
+                {selectedTemplate && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {!isBridgeMode && (
+                      <button
+                        type="button"
+                        className="tpl-chip"
+                        disabled={isBusy}
+                        onClick={() => onOpenBridge(item, selectedTemplate)}
+                      >
+                        <span>网页桥接</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ai-run-pill"
+                      disabled={isBusy}
+                      onClick={() => onRunTemplate(item, selectedTemplate)}
+                    >
+                      {isBusy ? (
+                        <>
+                          <Loader2 size={13} className="spin" />
+                          <span>整理中…</span>
+                        </>
+                      ) : generatedByTemplate.has(selectedTemplate.id) ? (
+                        <>
+                          <RotateCcw size={12} />
+                          <span>重做「{selectedTemplate.shortName}」</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles size={12} />
+                          <span>{isBridgeMode ? `桥接「${selectedTemplate.shortName}」` : `生成「${selectedTemplate.shortName}」`}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="template-grid">
+                {templates.map((tpl) => {
+                  const existing = generatedByTemplate.get(tpl.id);
+                  const isSelected = selectedTemplate?.id === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      className={`tpl-chip ${isSelected ? 'selected' : ''} ${
+                        existing ? 'generated' : ''
+                      }`}
+                      disabled={isBusy}
+                      title={tpl.description}
+                      onClick={() => {
+                        setSelectedTemplateId(tpl.id);
+                        if (existing) {
+                          setActiveTab(existing.id);
+                        }
+                      }}
+                    >
+                      {existing && <Check size={12} />}
+                      <span>{tpl.shortName || tpl.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {aiError && <div className="notice-banner error">{aiError}</div>}
+            </section>
+          )}
+
+          {/* Output Tabs (only shown when AI outputs exist so PDF view stays pure & clean!) */}
+          {outputs.length > 0 && (
             <div className="output-tabs" role="tablist">
               <button
                 type="button"
@@ -743,7 +741,7 @@ export function ItemDetail({
                 onClick={() => setActiveTab('source')}
               >
                 <FileText size={13} />
-                <span>{hasVisualMedia ? '原件批注与笔记' : '我的笔记'}</span>
+                <span>原件笔记</span>
               </button>
               {outputs.map((out) => (
                 <button
@@ -758,81 +756,12 @@ export function ItemDetail({
                 </button>
               ))}
             </div>
-
-            {/* Note-taking action pills */}
-            <div className="note-mode-actions">
-              {isEditableTab && !isEditing && (
-                <>
-                  <button
-                    type="button"
-                    className="note-action-pill"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => void handleHighlightSelection()}
-                    title="先在下方划选文字，再点此一键荧光标重点"
-                  >
-                    <Highlighter size={13} />
-                    <span>荧光标重点</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="note-action-pill"
-                    onClick={() => enterEditMode(false)}
-                  >
-                    <PenLine size={13} />
-                    <span>编辑笔记</span>
-                  </button>
-                </>
-              )}
-
-              {isEditableTab && isEditing && (
-                <>
-                  <button
-                    type="button"
-                    className={`note-action-pill desktop-only-pill ${isSplitView ? 'active' : ''}`}
-                    onClick={() =>
-                      setEditState((prev) => ({
-                        key: currentDocKey,
-                        active: true,
-                        split: !prev.split,
-                        draft: editorDraft,
-                        dirty: prev.dirty,
-                      }))
-                    }
-                    title="分栏实时预览 LaTeX 排版"
-                  >
-                    <Columns2 size={13} />
-                    <span>分栏</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="note-action-pill active"
-                    disabled={savingNote}
-                    onClick={() => void handleExitEditMode()}
-                  >
-                    {savingNote ? <Loader2 size={13} className="spin" /> : <Eye size={13} />}
-                    <span>{isDirty ? '保存并阅读' : '完成阅读'}</span>
-                  </button>
-                </>
-              )}
-
-              {activeTab === 'source' && !hasVisualMedia && (
-                <button
-                  type="button"
-                  className={`note-action-pill ${showSketchPad || sketchStrokes.length > 0 ? 'active' : ''}`}
-                  onClick={() => setShowSketchPad((v) => !v)}
-                  title="展开平板手写演算纸 / 草稿画板"
-                >
-                  <PenTool size={13} />
-                  <span>{showSketchPad ? '收起手写板' : sketchStrokes.length > 0 ? `手写板 (${sketchStrokes.length})` : '手写板'}</span>
-                </button>
-              )}
-            </div>
-          </div>
+          )}
 
           {/* Active Tab Content */}
-          {activeTab === 'source' || !activeOutput ? (
+          {isCanvasTab ? (
             <div className="output-panel">
-              {/* 1. Real Interactive PDF Page Preview + Per-Page Stylus Annotation */}
+              {/* 1. Continuous Multi-Page Notes+ PDF Workspace */}
               {pdfEntries.map((pdf) => (
                 <PdfAnnotator
                   key={pdf.id}
@@ -840,35 +769,49 @@ export function ItemDetail({
                   fileName={pdf.name}
                   sizeBytes={pdf.sizeBytes}
                   downloadUrl={pdf.url}
-                  annotationsByKey={annotationsByKey}
-                  onSaveStrokes={handleSaveStrokes}
+                  layersByKey={layersByKey}
+                  insertedPages={item.insertedPages || []}
+                  toolbar={toolbar}
+                  onCommitLayer={handleCommitLayer}
+                  onInsertPage={(afterPage, tpl) => void handleInsertPage(afterPage, tpl)}
+                  onDeleteInsertedPage={(pgId) => void handleDeleteInsertedPage(pgId)}
                 />
               ))}
 
-              {/* 2. Single or Multi-Image Preview + Direct Stylus Annotation */}
+              {/* 2. Single / Multi-Image Continuous Notes+ Stack */}
               {imageAttachments.length > 0 && (
-                <div className={imageAttachments.length > 1 ? 'detail-gallery is-annotatable' : 'single-annotatable-wrap'}>
+                <div className="np-paper-stream is-image-stream">
                   {imageAttachments.map((img, idx) => {
                     const imgKey = `img:${img.id}`;
+                    const layer = layersByKey[imgKey];
+                    const marks = (layer?.strokes.length || 0) + (layer?.textBoxes?.length || 0);
                     return (
-                      <AnnotatableSurface
-                        key={img.id}
-                        targetKey={imgKey}
-                        strokes={annotationsByKey[imgKey] || []}
-                        onSaveStrokes={handleSaveStrokes}
-                        label={
-                          imageAttachments.length > 1
-                            ? `图 ${idx + 1} · ${img.name}`
-                            : img.name || '图片批注'
-                        }
-                      >
-                        <img
-                          src={img.src}
-                          alt={img.name || `图 ${idx + 1}`}
-                          className="annotatable-image"
-                          draggable={false}
-                        />
-                      </AnnotatableSurface>
+                      <div key={img.id} className="np-page-unit">
+                        <div className="np-page-sheet">
+                          <InkPageOverlay
+                            targetKey={imgKey}
+                            strokes={layer?.strokes || []}
+                            textBoxes={layer?.textBoxes || []}
+                            toolbar={toolbar}
+                            lightPaper
+                            onCommitLayer={handleCommitLayer}
+                          >
+                            <img
+                              src={img.src}
+                              alt={img.name || `图 ${idx + 1}`}
+                              className="annotatable-image"
+                              draggable={false}
+                            />
+                          </InkPageOverlay>
+                        </div>
+                        <div className="np-page-footer">
+                          <span className="np-page-num">
+                            {imageAttachments.length > 1 ? `图 ${idx + 1} · ` : ''}
+                            {img.name}
+                            {marks > 0 ? ` · ${marks} 处批注` : ''}
+                          </span>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -897,7 +840,7 @@ export function ItemDetail({
                 </div>
               ))}
 
-              {/* 4. Word / PPT / EPUB / Other Document Attachment Bar */}
+              {/* 4. Word / PPT / EPUB Download Bar */}
               {otherDocEntries.map((doc) => (
                 <div key={doc.id} className="attachment-file-bar">
                   <div className="attachment-file-meta">
@@ -917,232 +860,103 @@ export function ItemDetail({
                 </div>
               ))}
 
-              {/* Fallback notice if synced from another device without raw large binary */}
+              {/* Sync fallback banner if PDF/Doc was uploaded on another device */}
               {pdfEntries.length === 0 &&
                 otherDocEntries.length === 0 &&
                 audioEntries.length === 0 &&
                 (item.sourceType === 'pdf' || item.sourceType === 'document' || item.sourceType === 'audio') &&
                 item.mediaFileName && (
-                  <div className="notice-banner">
+                  <div className="notice-banner" style={{ marginBottom: 12 }}>
                     <FileText size={15} />
                     <span>
-                      附件：{item.mediaFileName}（已同步提取文本与圈画批注，大文件原件保存在上传设备本地）
+                      附件：{item.mediaFileName}（已同步提取文本与手写批注，原件仅保存在上传设备本地）
                     </span>
                   </div>
                 )}
 
-              {/* 5. Standalone Tablet Handwriting / Sketch Pad for Pure Notes */}
-              {(showSketchPad || (!hasVisualMedia && sketchStrokes.length > 0)) && (
-                <div style={{ marginBottom: 14 }}>
-                  <AnnotatableSurface
-                    targetKey="sketch:main"
-                    strokes={sketchStrokes}
-                    onSaveStrokes={handleSaveStrokes}
-                    label="手写演算纸 / 随手画"
-                    defaultDrawing
-                  >
-                    <div className="sketch-paper-grid" aria-label="手写演算画布" />
-                  </AnnotatableSurface>
+              {/* 5. Blank A4 Handwriting Notebook Pages (when user taps "新建手写本") */}
+              {isBlankNotebook && (
+                <div className="np-paper-stream is-image-stream">
+                  {notebookPages.map((pg, idx) => {
+                    const key = `notebook:${pg.id}`;
+                    const layer = layersByKey[key];
+                    return (
+                      <div key={pg.id} className="np-page-unit">
+                        <div className="np-page-sheet">
+                          <InkPageOverlay
+                            targetKey={key}
+                            strokes={layer?.strokes || []}
+                            textBoxes={layer?.textBoxes || []}
+                            toolbar={toolbar}
+                            lightPaper
+                            onCommitLayer={handleCommitLayer}
+                          >
+                            <div
+                              className={`np-blank-paper is-${pg.template} is-responsive-a4`}
+                              aria-label={`手写笔记第 ${idx + 1} 页`}
+                            />
+                          </InkPageOverlay>
+                        </div>
+                        <div className="np-page-footer">
+                          <span className="np-page-num">第 {idx + 1} 页</span>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="np-insert-btn"
+                              onClick={() => void handleInsertPage(0, pg.template)}
+                            >
+                              <FilePlus2 size={12} />
+                              <span>加一页纸</span>
+                            </button>
+                            {notebookPages.length > 1 && (
+                              <button
+                                type="button"
+                                className="np-insert-btn is-danger"
+                                onClick={() => void handleDeleteInsertedPage(pg.id)}
+                              >
+                                <Trash2 size={12} />
+                                <span>删除</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
-              {/* 6. Editable / Readable Note & Extracted Text Area */}
-              {isEditing ? (
-                <div className={`note-editor-shell ${isSplitView ? 'is-split' : ''}`}>
-                  <div className="note-editor-pane">
-                    <div className="editor-format-bar" role="toolbar" aria-label="笔记排版格式">
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="二级标题"
-                        onClick={() => applyFormatSnippet('## ', '', '章节标题')}
-                      >
-                        <Heading2 size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="加粗"
-                        onClick={() => applyFormatSnippet('**', '**', '加粗文字')}
-                      >
-                        <Bold size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn is-highlight"
-                        title="荧光高亮重点 (==文字==)"
-                        onClick={() => applyFormatSnippet('==', '==', '核心重点')}
-                      >
-                        <Highlighter size={14} />
-                        <span>重点</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="行内 LaTeX 公式"
-                        onClick={() => applyFormatSnippet('$', '$', 'E = mc^2')}
-                      >
-                        <Sigma size={14} />
-                        <span>公式</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="待办清单项"
-                        onClick={() => applyFormatSnippet('- [ ] ', '', '复习这一节推导')}
-                      >
-                        <CheckSquare size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="引用备注块"
-                        onClick={() => applyFormatSnippet('> ', '', '思考与批注')}
-                      >
-                        <Quote size={14} />
-                      </button>
+              {/* 6. Directly Annotatable Paper Sheet for Imported Text / Word / PPT / Web Articles */}
+              {!hasPdfOrImages && item.rawContent.trim() && (
+                <div className="np-page-sheet is-text-paper">
+                  <InkPageOverlay
+                    targetKey="doc:text-paper"
+                    strokes={layersByKey['doc:text-paper']?.strokes || []}
+                    textBoxes={layersByKey['doc:text-paper']?.textBoxes || []}
+                    toolbar={toolbar}
+                    lightPaper={false}
+                    onCommitLayer={handleCommitLayer}
+                  >
+                    <div className="np-text-paper-body">
+                      <MarkdownView content={item.rawContent} />
+                    </div>
+                  </InkPageOverlay>
+                </div>
+              )}
 
-                      <div style={{ flex: 1 }} />
-                      <button
-                        type="button"
-                        className="secondary-btn"
-                        style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
-                        disabled={!isDirty || savingNote}
-                        onClick={() => void handleSaveEditor()}
-                      >
-                        {isDirty ? '保存' : '已保存'}
-                      </button>
-                    </div>
-                    <textarea
-                      ref={editorRef}
-                      className="note-editor-textarea"
-                      placeholder="在这里自由记笔记，支持 Markdown、==荧光高亮重点==、- [ ] 待办、以及 $LaTeX$ 公式…"
-                      value={editorDraft}
-                      onChange={(e) =>
-                        setEditState({
-                          key: currentDocKey,
-                          active: true,
-                          split: isSplitView,
-                          draft: e.target.value,
-                          dirty: true,
-                        })
-                      }
-                    />
-                  </div>
-                  {isSplitView && (
-                    <div className="note-preview-pane">
-                      <MarkdownView content={editorDraft || '（实时 LaTeX 预览区）'} />
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="raw-text-box">
-                  {item.rawContent ? (
+              {/* 7. Quiet collapsible extracted text drawer under PDFs/images */}
+              {hasPdfOrImages && item.rawContent.trim() && (
+                <details className="sync-guide" style={{ marginTop: 14 }}>
+                  <summary>查看提取的纯文本（{item.rawContent.length.toLocaleString()} 字，供复制与 AI 整理）</summary>
+                  <div style={{ marginTop: 10 }}>
                     <MarkdownView content={item.rawContent} />
-                  ) : (
-                    <div className="empty-note-prompt">
-                      <p className="latex-p" style={{ margin: 0, color: 'var(--ink-muted)' }}>
-                        {hasVisualMedia
-                          ? '上方可直接预览并用平板笔圈画重点；也可以点「编辑笔记」记录自己的听课总结。'
-                          : '这是一页空白笔记，点击「编辑笔记」开始书写 Markdown 与 LaTeX，或点「手写板」用平板笔演算。'}
-                      </p>
-                      <button
-                        type="button"
-                        className="secondary-btn"
-                        style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
-                        onClick={() => enterEditMode(false)}
-                      >
-                        <PenLine size={14} />
-                        <span>开始写笔记</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                  </div>
+                </details>
               )}
             </div>
           ) : activeOutput.format === 'markdown' ? (
             <div className="output-panel">
-              {isEditing ? (
-                <div className={`note-editor-shell ${isSplitView ? 'is-split' : ''}`}>
-                  <div className="note-editor-pane">
-                    <div className="editor-format-bar" role="toolbar" aria-label="笔记排版格式">
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="二级标题"
-                        onClick={() => applyFormatSnippet('## ', '', '小节标题')}
-                      >
-                        <Heading2 size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="加粗"
-                        onClick={() => applyFormatSnippet('**', '**', '加粗文字')}
-                      >
-                        <Bold size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn is-highlight"
-                        title="荧光高亮重点"
-                        onClick={() => applyFormatSnippet('==', '==', '核心重点')}
-                      >
-                        <Highlighter size={14} />
-                        <span>重点</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="行内 LaTeX 公式"
-                        onClick={() => applyFormatSnippet('$', '$', 'x^2')}
-                      >
-                        <Sigma size={14} />
-                        <span>公式</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="editor-fmt-btn"
-                        title="待办清单项"
-                        onClick={() => applyFormatSnippet('- [ ] ', '', '复习任务')}
-                      >
-                        <CheckSquare size={14} />
-                      </button>
-                      <div style={{ flex: 1 }} />
-                      <button
-                        type="button"
-                        className="secondary-btn"
-                        style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
-                        disabled={!isDirty || savingNote}
-                        onClick={() => void handleSaveEditor()}
-                      >
-                        {isDirty ? '保存' : '已保存'}
-                      </button>
-                    </div>
-                    <textarea
-                      ref={editorRef}
-                      className="note-editor-textarea"
-                      value={editorDraft}
-                      onChange={(e) =>
-                        setEditState({
-                          key: currentDocKey,
-                          active: true,
-                          split: isSplitView,
-                          draft: e.target.value,
-                          dirty: true,
-                        })
-                      }
-                    />
-                  </div>
-                  {isSplitView && (
-                    <div className="note-preview-pane">
-                      <MarkdownView content={editorDraft} />
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <MarkdownView content={activeOutput.markdown || ''} />
-              )}
+              <MarkdownView content={activeOutput.markdown || ''} />
             </div>
           ) : activeOutput.format === 'checklist' ? (
             <div className="output-panel">

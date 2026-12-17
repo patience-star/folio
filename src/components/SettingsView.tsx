@@ -872,7 +872,7 @@ export function SettingsView({
             </button>
           </div>
           <div style={{ fontSize: 12, color: 'var(--ink-muted)', paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}>
-            Folio v1.7.0 · MIT Open Source License · PDF/图片预览批注 + 平板笔圈画 + LaTeX 笔记
+            Folio v1.8.0 · MIT Open Source License · 类笔记+ 顺滑压感手写 PDF 批注 + 间隔复习
           </div>
         </section>
       </div>

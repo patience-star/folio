@@ -91,7 +91,7 @@ export function App() {
   const [typography, setTypography] = useState<TypographySettings>(() => loadTypographySettings());
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [freshEditItemId, setFreshEditItemId] = useState<string | null>(null);
+  const [focusMode, setFocusMode] = useState(false);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [incomingShare, setIncomingShare] = useState<IncomingSharePayload | null>(null);
@@ -528,10 +528,18 @@ export function App() {
     });
     const blankItem: StudyItem = {
       id: uid('item'),
-      title: `学习笔记 · ${dateStamp}`,
+      title: `手写笔记 · ${dateStamp}`,
       sourceType: 'text',
       rawContent: '',
-      tags: ['笔记'],
+      insertedPages: [
+        {
+          id: uid('pg'),
+          afterPdfPage: 0,
+          template: 'lined',
+          createdAt: now,
+        },
+      ],
+      tags: ['手写本'],
       status: 'inbox',
       starred: false,
       createdAt: now,
@@ -541,22 +549,15 @@ export function App() {
     await refreshAll();
     setActiveTab('inbox');
     setSelectedItemId(blankItem.id);
-    setFreshEditItemId(blankItem.id);
     setMobileDetailOpen(true);
     scheduleAutoSync();
   };
 
   const handleUpdateItem = async (
     itemId: string,
-    patch: Partial<Pick<StudyItem, 'title' | 'rawContent' | 'tags'>>
+    patch: Partial<Pick<StudyItem, 'title' | 'tags' | 'insertedPages'>>
   ) => {
     await db.items.update(itemId, { ...patch, updatedAt: Date.now() });
-    await refreshAll();
-    scheduleAutoSync();
-  };
-
-  const handleUpdateOutputMarkdown = async (outputId: string, markdown: string) => {
-    await db.outputs.update(outputId, { markdown, updatedAt: Date.now() });
     await refreshAll();
     scheduleAutoSync();
   };
@@ -573,7 +574,6 @@ export function App() {
     await refreshAll();
     setActiveTab('inbox');
     setSelectedItemId(item.id);
-    setFreshEditItemId(null);
     setMobileDetailOpen(true);
     scheduleAutoSync();
 
@@ -791,7 +791,11 @@ export function App() {
       {/* Main Content Area */}
       <main className="main-area">
         {activeTab === 'inbox' && (
-          <div className={`inbox-layout ${mobileDetailOpen ? 'has-mobile-detail' : ''}`}>
+          <div
+            className={`inbox-layout ${mobileDetailOpen ? 'has-mobile-detail' : ''} ${
+              focusMode ? 'is-focus-mode' : ''
+            }`}
+          >
             {/* Inbox List Pane */}
             <section className="inbox-list-pane" aria-label="学习收集箱列表">
               <div className="search-row">
@@ -819,8 +823,8 @@ export function App() {
                   type="button"
                   className="new-note-icon-btn"
                   onClick={() => void handleCreateBlankNote()}
-                  aria-label="新建空白笔记"
-                  title="新建空白笔记 / 手写纸"
+                  aria-label="新建手写笔记本"
+                  title="新建横线手写笔记本"
                 >
                   <SquarePen size={16} />
                 </button>
@@ -830,7 +834,7 @@ export function App() {
                 {(
                   [
                     ['all', '全部', counts.all],
-                    ['inbox', '笔记/待整', counts.inbox],
+                    ['inbox', '资料/手写', counts.inbox],
                     ['organized', '已整理', counts.organized],
                     ['starred', '星标', counts.starred],
                   ] as const
@@ -856,7 +860,7 @@ export function App() {
                     <h3>{items.length === 0 ? '欢迎来到 Folio 折页' : '没有匹配的资料'}</h3>
                     <p>
                       {items.length === 0
-                        ? '导入 PDF 课件、书页照片直接用平板笔圈画重点，或点击新建空白 LaTeX 笔记。'
+                        ? '导入 PDF 课件、讲义或图片，像「笔记+」一样直接用平板笔顺滑批注、插页推导与荧光标重点。'
                         : '换个关键词或筛选条件试试。'}
                     </p>
                     {items.length === 0 && (
@@ -875,7 +879,7 @@ export function App() {
                           onClick={() => void handleCreateBlankNote()}
                         >
                           <SquarePen size={15} />
-                          <span>新建空白笔记</span>
+                          <span>新建手写本</span>
                         </button>
                       </div>
                     )}
@@ -895,7 +899,6 @@ export function App() {
                         className={`item-card ${isSelected ? 'selected' : ''}`}
                         onClick={() => {
                           setSelectedItemId(item.id);
-                          setFreshEditItemId(null);
                           setMobileDetailOpen(true);
                           setAiError(null);
                           setQaError(null);
@@ -930,7 +933,7 @@ export function App() {
                           <span className={`status-dot-tag ${item.status}`}>
                             {item.status === 'organized'
                               ? `已整理 · ${itemOutputs.length}`
-                              : '笔记'}
+                              : '资料'}
                           </span>
                           {itemCards.length > 0 && (
                             <span className="source-badge">{itemCards.length} 卡</span>
@@ -948,8 +951,8 @@ export function App() {
               </div>
             </section>
 
-            {/* Detail, PDF/Image Stylus Annotation & Note Editor Workspace */}
-            <section className="inbox-detail-pane" aria-label="资料预览、圈画与笔记">
+            {/* Detail, Notes+-Style PDF/Image Stylus Annotation Workspace */}
+            <section className="inbox-detail-pane" aria-label="资料预览与手写批注">
               {selectedItem ? (
                 <ItemDetail
                   item={selectedItem}
@@ -960,12 +963,15 @@ export function App() {
                   organizingTemplateId={organizingTemplateId}
                   aiError={aiError}
                   isBridgeMode={settings.provider === 'bridge'}
-                  startInEditMode={freshEditItemId === selectedItem.id}
-                  onBack={() => setMobileDetailOpen(false)}
+                  focusMode={focusMode}
+                  onToggleFocus={() => setFocusMode((v) => !v)}
+                  onBack={() => {
+                    setFocusMode(false);
+                    setMobileDetailOpen(false);
+                  }}
                   onToggleStar={handleToggleStar}
                   onDelete={handleDeleteItem}
                   onUpdateItem={handleUpdateItem}
-                  onUpdateOutputMarkdown={handleUpdateOutputMarkdown}
                   onAnnotationSaved={scheduleAutoSync}
                   onRunTemplate={handleRunTemplate}
                   onOpenBridge={(it, tpl) => setBridgeTarget({ item: it, template: tpl })}
@@ -981,7 +987,7 @@ export function App() {
                   <BrandIcon size={48} />
                   <h3>开始你的第一页折页笔记</h3>
                   <p>
-                    导入 PDF、图片、Word/PPT 或音频直接在线预览，用平板手写笔圈画重点，自由编辑 Markdown 与 LaTeX 笔记。
+                    导入 PDF、讲义或图片即可直接在线连续预览，用平板手写笔顺滑书写、荧光标重点、插入空白演算纸或放文字批注框。
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 8 }}>
                     <button
@@ -998,7 +1004,7 @@ export function App() {
                       onClick={() => void handleCreateBlankNote()}
                     >
                       <SquarePen size={15} />
-                      <span>新建空白笔记</span>
+                      <span>新建手写本</span>
                     </button>
                   </div>
                 </div>
