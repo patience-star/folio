@@ -1,11 +1,16 @@
 import React, { useRef, useState } from 'react';
 import {
   Check,
+  Cloud,
   Download,
   KeyRound,
+  Loader2,
+  Monitor,
+  Moon,
   Plus,
-  RotateCcw,
+  RefreshCw,
   SlidersHorizontal,
+  Sun,
   Trash2,
   Type,
   Upload,
@@ -15,22 +20,28 @@ import type {
   AISettings,
   AITemplate,
   OutputFormat,
+  SyncProvider,
+  SyncSettings,
+  ThemeMode,
   TypographySettings,
 } from '../types';
 import {
   exportFullBackupJson,
   importFullBackupJson,
-  resetDemoData,
   uid,
 } from '../lib/db';
-import { FONT_PRESETS, FONT_SCALES } from '../lib/typography';
+import { FONT_PRESETS, FONT_SCALES, THEME_MODES } from '../lib/typography';
 
 interface SettingsViewProps {
   settings: AISettings;
   typography: TypographySettings;
+  syncSettings: SyncSettings;
+  syncing: boolean;
   templates: AITemplate[];
   onSaveSettings: (next: AISettings) => void;
   onChangeTypography: (next: TypographySettings) => void;
+  onSaveSyncSettings: (next: SyncSettings) => void;
+  onTriggerSync: (overrideSettings?: SyncSettings) => Promise<void>;
   onAddTemplate: (tpl: AITemplate) => Promise<void>;
   onDeleteTemplate: (id: string) => Promise<void>;
   onDataChanged: (toastMessage: string) => Promise<void>;
@@ -39,14 +50,19 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   typography,
+  syncSettings,
+  syncing,
   templates,
   onSaveSettings,
   onChangeTypography,
+  onSaveSyncSettings,
+  onTriggerSync,
   onAddTemplate,
   onDeleteTemplate,
   onDataChanged,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<AISettings>(settings);
+  const [syncDraft, setSyncDraft] = useState<SyncSettings>(syncSettings);
   const [showNewTemplate, setShowNewTemplate] = useState(false);
   const [tplName, setTplName] = useState('');
   const [tplDesc, setTplDesc] = useState('');
@@ -62,10 +78,35 @@ export function SettingsView({
     onSaveSettings(next);
   };
 
+  const updateSyncProvider = (provider: SyncProvider) => {
+    const next = { ...syncDraft, provider };
+    setSyncDraft(next);
+    onSaveSyncSettings(next);
+  };
+
   const handleSaveAi = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveSettings(draft);
     setStatusMsg({ type: 'success', text: 'AI 配置已保存在当前设备本地浏览器中。' });
+  };
+
+  const handleSaveAndSync = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    onSaveSyncSettings(syncDraft);
+    if (syncDraft.provider === 'none') {
+      setStatusMsg({ type: 'success', text: '已关闭云同步，数据仅保存在本机浏览器。' });
+      return;
+    }
+    try {
+      await onTriggerSync(syncDraft);
+      setStatusMsg({ type: 'success', text: '多端云同步完成！另一台设备填入相同凭证即可无缝同步。' });
+    } catch (err) {
+      setStatusMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : '同步失败，请检查配置。',
+      });
+    }
   };
 
   const handleCreateTemplate = async (e: React.FormEvent) => {
@@ -97,7 +138,7 @@ export function SettingsView({
     a.download = `folio-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMsg({ type: 'success', text: '已导出完整 JSON 备份文件，可传到平板/手机导入恢复。' });
+    setStatusMsg({ type: 'success', text: '已导出完整 JSON 备份文件。' });
   };
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -117,20 +158,28 @@ export function SettingsView({
     }
   };
 
-  const handleRestoreDemo = async () => {
-    await resetDemoData();
-    await onDataChanged('已恢复 3 条演示示例资料与闪卡');
+  const themeIcon = (id: ThemeMode) => {
+    if (id === 'light') return <Sun size={14} />;
+    if (id === 'dark') return <Moon size={14} />;
+    return <Monitor size={14} />;
   };
+
+  const lastSyncLabel = syncSettings.lastSyncedAt
+    ? new Date(syncSettings.lastSyncedAt).toLocaleString('zh-CN', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '尚未同步';
 
   return (
     <div className="page-scroll">
       <div className="page-container">
         <div>
-          <h1 className="editorial-page-title">
-            设置与数据中心
-          </h1>
+          <h1 className="editorial-page-title">设置与同步中心</h1>
           <p className="settings-desc" style={{ marginTop: 3 }}>
-            本地优先 · 所有资料与 API Key 均仅保存在你的设备浏览器里，不经过第三方服务器。
+            本地优先 · 支持手机与平板双向云同步、曜石深色模式与 BYOK 私有密钥。
           </p>
         </div>
 
@@ -138,12 +187,180 @@ export function SettingsView({
           <div className={`notice-banner ${statusMsg.type}`}>{statusMsg.text}</div>
         )}
 
-        {/* Typography & Font Selection */}
+        {/* v1.5 Multi-Device Cloud Sync */}
+        <form className="settings-card" onSubmit={handleSaveAndSync}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <h2 className="settings-card-title">
+              <Cloud size={16} />
+              <span>手机 ↔ 平板多端云同步</span>
+            </h2>
+            {syncSettings.provider !== 'none' && (
+              <span className="mode-chip is-live">上次同步：{lastSyncLabel}</span>
+            )}
+          </div>
+
+          <p className="settings-desc">
+            采用<strong>双向时间戳 + 软删除合并</strong>，在手机拍资料、平板刷闪卡互不覆盖；无需自建服务器，数据仅保存在你自己的私有空间。
+          </p>
+
+          <div className="segmented" role="tablist" aria-label="云同步方式">
+            {(
+              [
+                ['none', '仅本机'],
+                ['github-gist', 'GitHub 私有 Gist'],
+                ['webdav', 'WebDAV 网盘'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={syncDraft.provider === key}
+                className={`segmented-btn ${syncDraft.provider === key ? 'active' : ''}`}
+                onClick={() => updateSyncProvider(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {syncDraft.provider === 'github-gist' && (
+            <>
+              <div className="field-group">
+                <label className="field-label" htmlFor="sync-gh-token">
+                  GitHub Token（仅需勾选 gist 权限）
+                </label>
+                <input
+                  id="sync-gh-token"
+                  type="password"
+                  className="text-input"
+                  placeholder="ghp_... 或 github_pat_..."
+                  value={syncDraft.githubToken}
+                  onChange={(e) => setSyncDraft({ ...syncDraft, githubToken: e.target.value })}
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="sync-gh-gist">
+                  私有 Gist ID（留空会自动创建或识别手机/平板已有同步库）
+                </label>
+                <input
+                  id="sync-gh-gist"
+                  type="text"
+                  className="text-input"
+                  placeholder="首次同步后自动填充"
+                  value={syncDraft.githubGistId || syncSettings.githubGistId}
+                  onChange={(e) => setSyncDraft({ ...syncDraft, githubGistId: e.target.value })}
+                />
+              </div>
+
+              <details className="sync-guide">
+                <summary>1 分钟获取 GitHub 私有 Gist Token（保姆级步骤）</summary>
+                <ol>
+                  <li>
+                    打开 GitHub → Settings → Developer settings → Personal access tokens →{' '}
+                    <strong>Tokens (classic)</strong> → Generate new token。
+                  </li>
+                  <li>
+                    备注写 <code>Folio Sync</code>，权限里<strong>只勾选 <code>gist</code></strong> 一项即可，点击生成。
+                  </li>
+                  <li>
+                    把同一个 Token 分别粘贴到你的手机和平板里，点「保存并立即同步」，Folio 会自动创建并共享同一个加密隐藏（Secret）Gist。
+                  </li>
+                </ol>
+              </details>
+
+              <label className="toggle-row">
+                <input
+                  type="checkbox"
+                  checked={syncDraft.autoSync}
+                  onChange={(e) => {
+                    const next = { ...syncDraft, autoSync: e.target.checked };
+                    setSyncDraft(next);
+                    onSaveSyncSettings(next);
+                  }}
+                />
+                <span>打开应用及修改资料后自动后台同步</span>
+              </label>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button type="submit" className="primary-btn" disabled={syncing}>
+                  {syncing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+                  <span>{syncing ? '正在双向同步…' : '保存并立即同步'}</span>
+                </button>
+              </div>
+            </>
+          )}
+
+          {syncDraft.provider === 'webdav' && (
+            <>
+              <div className="field-group">
+                <label className="field-label" htmlFor="sync-dav-url">
+                  WebDAV 目录地址（需支持浏览器 CORS，如自建 Nextcloud / Alist）
+                </label>
+                <input
+                  id="sync-dav-url"
+                  type="url"
+                  className="text-input"
+                  placeholder="https://dav.example.com/dav/folio/"
+                  value={syncDraft.webdavUrl}
+                  onChange={(e) => setSyncDraft({ ...syncDraft, webdavUrl: e.target.value })}
+                />
+              </div>
+              <div className="two-col-fields">
+                <div className="field-group">
+                  <label className="field-label" htmlFor="sync-dav-user">
+                    用户名
+                  </label>
+                  <input
+                    id="sync-dav-user"
+                    type="text"
+                    className="text-input"
+                    value={syncDraft.webdavUsername}
+                    onChange={(e) => setSyncDraft({ ...syncDraft, webdavUsername: e.target.value })}
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="sync-dav-pass">
+                    应用密码
+                  </label>
+                  <input
+                    id="sync-dav-pass"
+                    type="password"
+                    className="text-input"
+                    value={syncDraft.webdavPassword}
+                    onChange={(e) => setSyncDraft({ ...syncDraft, webdavPassword: e.target.value })}
+                  />
+                </div>
+              </div>
+              <label className="toggle-row">
+                <input
+                  type="checkbox"
+                  checked={syncDraft.autoSync}
+                  onChange={(e) => {
+                    const next = { ...syncDraft, autoSync: e.target.checked };
+                    setSyncDraft(next);
+                    onSaveSyncSettings(next);
+                  }}
+                />
+                <span>打开应用及修改资料后自动后台同步</span>
+              </label>
+              <div>
+                <button type="submit" className="primary-btn" disabled={syncing}>
+                  {syncing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+                  <span>{syncing ? '正在双向同步…' : '保存并立即同步'}</span>
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+
+        {/* Appearance: Dark Mode + Typography */}
         <section className="settings-card">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
             <h2 className="settings-card-title">
               <Type size={16} />
-              <span>标题与阅读字体</span>
+              <span>深色模式与书刊字体</span>
             </h2>
             <div className="scale-pills" role="group" aria-label="正文字号">
               {FONT_SCALES.map((s) => (
@@ -157,6 +374,22 @@ export function SettingsView({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="theme-segmented" role="radiogroup" aria-label="外观模式">
+            {THEME_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="radio"
+                aria-checked={typography.themeMode === m.id}
+                className={`theme-seg-btn ${typography.themeMode === m.id ? 'active' : ''}`}
+                onClick={() => onChangeTypography({ ...typography, themeMode: m.id })}
+              >
+                {themeIcon(m.id)}
+                <span>{m.label}</span>
+              </button>
+            ))}
           </div>
 
           <div className="settings-font-grid">
@@ -197,7 +430,7 @@ export function SettingsView({
           <div className="segmented" role="tablist">
             {(
               [
-                ['demo', '免 Key 演示'],
+                ['demo', '离线基础'],
                 ['gemini', 'Gemini 官方'],
                 ['openai', 'OpenAI 兼容'],
               ] as const
@@ -217,7 +450,7 @@ export function SettingsView({
 
           {draft.provider === 'demo' && (
             <p className="settings-desc">
-              当前处于<strong>免 Key 演示模式</strong>：无需配置任何 API Key 即可完整体验 6 套资料整理模板和闪卡复习。切换到 Gemini 或 OpenAI 兼容模式后，即可用真实多模态大模型深度解析你的拍照书页、截图、网页链接和 PDF。
+              当前处于<strong>离线基础模式</strong>（无需 API Key，仅做本地按句拆解）。切换到 <strong>Gemini 官方</strong> 或 <strong>OpenAI 兼容</strong> 并填入你的密钥后，即可启用完整的多模态看图/读 PDF、LaTeX 公式整理、AI 随手问与 AI 辅导家教。
             </p>
           )}
 
@@ -360,7 +593,7 @@ export function SettingsView({
                   value={tplFormat}
                   onChange={(e) => setTplFormat(e.target.value as OutputFormat)}
                 >
-                  <option value="markdown">文档笔记（Markdown）</option>
+                  <option value="markdown">文档笔记（Markdown + LaTeX）</option>
                   <option value="flashcards">问答闪卡（自动加入遗忘曲线复习）</option>
                   <option value="checklist">可勾选实操清单</option>
                   <option value="terms">概念术语词典卡片</option>
@@ -448,11 +681,11 @@ export function SettingsView({
           </div>
         </section>
 
-        {/* Backup & Open Source Info */}
+        {/* Local Backup & Version Info */}
         <section className="settings-card">
-          <h2 className="settings-card-title">本地数据备份与迁移</h2>
+          <h2 className="settings-card-title">离线 JSON 备份与迁移</h2>
           <p className="settings-desc">
-            v1.0 采用纯本地 IndexedDB 存储。你可以随时导出完整 JSON 备份在手机与平板之间迁移，或在任意资料详情页导出 Markdown 笔记。
+            除了云同步外，你也可以随时导出完整 JSON 离线备份，或在任意资料详情页导出单篇 Markdown 笔记。
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button type="button" className="secondary-btn" onClick={handleExportJson}>
@@ -474,13 +707,9 @@ export function SettingsView({
               <Upload size={15} />
               <span>导入恢复备份</span>
             </button>
-            <button type="button" className="secondary-btn" onClick={handleRestoreDemo}>
-              <RotateCcw size={15} />
-              <span>重置演示数据</span>
-            </button>
           </div>
           <div style={{ fontSize: 12, color: 'var(--ink-muted)', paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}>
-            Folio v0.1.0 · MIT Open Source License · 规划中：v1.5 多端云同步 / v2.0 AI 学习私教 Agent
+            Folio v1.5.0 · MIT Open Source License · 本地优先 + 多端云同步 + 深色模式
           </div>
         </section>
       </div>

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  Cloud,
   FileText,
   Globe,
   GraduationCap,
   Inbox,
   Layers,
+  Loader2,
   Plus,
   Search,
   Settings,
@@ -26,18 +28,25 @@ import type {
   SourceType,
   StudyItem,
   StudyOutput,
+  SyncSettings,
   TypographySettings,
 } from './types';
 import {
+  clearCoachTracked,
+  clearQATracked,
   db,
   deleteItemCascade,
+  deleteTemplateTracked,
   initializeDatabase,
   loadAISettings,
+  loadSyncSettings,
   saveAISettings,
+  saveSyncSettings,
   uid,
 } from './lib/db';
 import { askItemQuestion, organizeWithAI, runAICoach } from './lib/ai';
 import { calculateSM2 } from './lib/sm2';
+import { runCloudSync } from './lib/sync';
 import {
   applyTypography,
   FONT_PRESETS,
@@ -72,6 +81,7 @@ export function App() {
   const [qaMessages, setQaMessages] = useState<QAMessage[]>([]);
   const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([]);
   const [settings, setSettings] = useState<AISettings>(() => loadAISettings());
+  const [syncSettings, setSyncSettings] = useState<SyncSettings>(() => loadSyncSettings());
   const [typography, setTypography] = useState<TypographySettings>(() => loadTypographySettings());
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -89,8 +99,12 @@ export function App() {
   const [qaError, setQaError] = useState<string | null>(null);
   const [coachBusy, setCoachBusy] = useState(false);
   const [coachError, setCoachError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const autoSyncTimerRef = useRef<number | null>(null);
+  const syncInFlightRef = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -99,8 +113,14 @@ export function App() {
     }, 2600);
   }, []);
 
+  // Apply typography + Dark/Light/System theme and react to OS theme changes live
   useEffect(() => {
     applyTypography(typography);
+    if (typography.themeMode !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => applyTypography(typography);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
   }, [typography]);
 
   const refreshAll = useCallback(async () => {
@@ -125,17 +145,67 @@ export function App() {
     });
   }, []);
 
+  const handleRunSync = useCallback(
+    async (overrideSettings?: SyncSettings, silent = false) => {
+      const activeSync = overrideSettings || syncSettings;
+      if (activeSync.provider === 'none') {
+        if (!silent) showToast('请先在「设置」中开启 GitHub Gist 或 WebDAV 云同步');
+        return;
+      }
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      setSyncing(true);
+      try {
+        const result = await runCloudSync(activeSync);
+        const updatedSync: SyncSettings = {
+          ...activeSync,
+          githubGistId: result.discoveredGistId || activeSync.githubGistId,
+          lastSyncedAt: result.syncedAt,
+        };
+        setSyncSettings(updatedSync);
+        saveSyncSettings(updatedSync);
+        await refreshAll();
+        if (!silent) {
+          showToast(`云同步完成 · ${result.itemCount} 份资料 · ${result.flashcardCount} 张闪卡`);
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : '云同步失败');
+          throw err;
+        }
+      } finally {
+        syncInFlightRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [refreshAll, showToast, syncSettings]
+  );
+
+  const scheduleAutoSync = useCallback(() => {
+    if (!syncSettings.autoSync || syncSettings.provider === 'none') return;
+    if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
+    autoSyncTimerRef.current = window.setTimeout(() => {
+      void handleRunSync(undefined, true);
+    }, 2200);
+  }, [handleRunSync, syncSettings.autoSync, syncSettings.provider]);
+
   useEffect(() => {
     let active = true;
     initializeDatabase()
       .then(() => refreshAll())
       .then(() => {
-        if (active) setReady(true);
+        if (!active) return;
+        setReady(true);
+        const initialSync = loadSyncSettings();
+        if (initialSync.autoSync && initialSync.provider !== 'none') {
+          void handleRunSync(initialSync, true);
+        }
       });
     return () => {
       active = false;
     };
-  }, [refreshAll]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const dueCount = useMemo(() => {
     return flashcards.filter((c) => c.nextReviewAt <= nowMs).length;
@@ -255,6 +325,7 @@ export function App() {
         });
 
         await refreshAll();
+        scheduleAutoSync();
         showToast(`已通过 ${result.usedProvider} 生成「${template.shortName}」`);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'AI 整理失败，请稍后重试';
@@ -263,7 +334,7 @@ export function App() {
         setOrganizingTemplateId(null);
       }
     },
-    [refreshAll, settings, showToast]
+    [refreshAll, scheduleAutoSync, settings, showToast]
   );
 
   const handleAskQuestion = async (question: string) => {
@@ -298,6 +369,7 @@ export function App() {
       };
       await db.qaMessages.put(assistantMsg);
       await refreshAll();
+      scheduleAutoSync();
     } catch (err) {
       setQaError(err instanceof Error ? err.message : 'AI 回答失败，请稍后重试');
     } finally {
@@ -307,8 +379,9 @@ export function App() {
 
   const handleClearQA = async () => {
     if (!selectedItem) return;
-    await db.qaMessages.where('itemId').equals(selectedItem.id).delete();
+    await clearQATracked(selectedItem.id);
     await refreshAll();
+    scheduleAutoSync();
     showToast('已清空本篇问答记录');
   };
 
@@ -346,6 +419,7 @@ export function App() {
       };
       await db.coachMessages.put(assistantMsg);
       await refreshAll();
+      scheduleAutoSync();
     } catch (err) {
       setCoachError(err instanceof Error ? err.message : 'AI 家教辅导失败，请稍后重试');
     } finally {
@@ -354,8 +428,9 @@ export function App() {
   };
 
   const handleClearCoach = async () => {
-    await db.coachMessages.clear();
+    await clearCoachTracked();
     await refreshAll();
+    scheduleAutoSync();
     showToast('已清空 AI 家教对话记录');
   };
 
@@ -381,6 +456,7 @@ export function App() {
     };
     await db.flashcards.put(card);
     await refreshAll();
+    scheduleAutoSync();
     showToast('已加入每日间隔复习闪卡');
   };
 
@@ -390,6 +466,7 @@ export function App() {
     setActiveTab('inbox');
     setSelectedItemId(item.id);
     setMobileDetailOpen(true);
+    scheduleAutoSync();
 
     if (immediateTemplateId) {
       const tpl = templates.find((t) => t.id === immediateTemplateId) || templates[0];
@@ -402,8 +479,9 @@ export function App() {
   };
 
   const handleToggleStar = async (item: StudyItem) => {
-    await db.items.update(item.id, { starred: !item.starred });
+    await db.items.update(item.id, { starred: !item.starred, updatedAt: Date.now() });
     await refreshAll();
+    scheduleAutoSync();
   };
 
   const handleDeleteItem = async (itemId: string) => {
@@ -411,6 +489,7 @@ export function App() {
     setMobileDetailOpen(false);
     setQaOpen(false);
     await refreshAll();
+    scheduleAutoSync();
     showToast('已删除资料');
   };
 
@@ -421,6 +500,7 @@ export function App() {
     );
     await db.outputs.update(output.id, { checklist: nextList, updatedAt: Date.now() });
     await refreshAll();
+    scheduleAutoSync();
   };
 
   const handleRateCard = async (card: Flashcard, rating: ReviewRating) => {
@@ -433,6 +513,7 @@ export function App() {
       lastReviewedAt: Date.now(),
     });
     await refreshAll();
+    scheduleAutoSync();
     showToast(`下次复习：${next.label}`);
   };
 
@@ -448,6 +529,11 @@ export function App() {
     saveAISettings(next);
   };
 
+  const handleSaveSyncSettings = (next: SyncSettings) => {
+    setSyncSettings(next);
+    saveSyncSettings(next);
+  };
+
   const handleChangeTypography = (next: TypographySettings) => {
     setTypography(next);
     saveTypographySettings(next);
@@ -460,18 +546,20 @@ export function App() {
   const handleAddTemplate = async (tpl: AITemplate) => {
     await db.templates.put(tpl);
     await refreshAll();
+    scheduleAutoSync();
     showToast(`已新增自定义模板「${tpl.name}」`);
   };
 
   const handleDeleteTemplate = async (id: string) => {
-    await db.templates.delete(id);
+    await deleteTemplateTracked(id);
     await refreshAll();
+    scheduleAutoSync();
     showToast('已删除自定义模板');
   };
 
   const providerChipText =
     settings.provider === 'demo'
-      ? '演示模式'
+      ? '离线基础'
       : settings.provider === 'gemini'
         ? 'Gemini'
         : 'OpenAI 兼容';
@@ -548,13 +636,26 @@ export function App() {
           </nav>
 
           <div className="top-bar-right">
+            {syncSettings.provider !== 'none' && (
+              <button
+                type="button"
+                className="aa-btn"
+                onClick={() => void handleRunSync().catch(() => {})}
+                disabled={syncing}
+                aria-label="立即云同步"
+                title="立即双向同步手机与平板数据"
+              >
+                {syncing ? <Loader2 size={14} className="spin" /> : <Cloud size={15} />}
+              </button>
+            )}
+
             <div className="font-menu-anchor">
               <button
                 type="button"
                 className={`aa-btn ${fontMenuOpen ? 'active' : ''}`}
                 onClick={() => setFontMenuOpen((v) => !v)}
-                aria-label="选择阅读字体与字号"
-                title="切换标题与正文字体"
+                aria-label="外观主题与字体设置"
+                title="切换深色模式、字体与字号"
               >
                 Aa
               </button>
@@ -645,8 +746,23 @@ export function App() {
                 {filteredItems.length === 0 ? (
                   <div className="empty-state">
                     <Sparkles size={26} strokeWidth={1.5} />
-                    <h3>还没有匹配的资料</h3>
-                    <p>点击右上角「+ 收集」，随手放入文章链接、课堂笔记、书页照片或 PDF。</p>
+                    <h3>{items.length === 0 ? '欢迎来到 Folio 折页' : '没有匹配的资料'}</h3>
+                    <p>
+                      {items.length === 0
+                        ? '点右上角「+ 收集」放入你的第一份笔记、文章链接、书页照片或 PDF，开始构建你的个人知识库。'
+                        : '换个关键词或筛选条件试试。'}
+                    </p>
+                    {items.length === 0 && (
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        style={{ marginTop: 8 }}
+                        onClick={() => setCaptureOpen(true)}
+                      >
+                        <Plus size={16} />
+                        <span>收集第一份学习资料</span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   filteredItems.map((item) => {
@@ -673,8 +789,8 @@ export function App() {
                           {item.starred && (
                             <Star
                               size={13}
-                              fill="#18181B"
-                              color="#18181B"
+                              fill="var(--ink-primary)"
+                              color="var(--ink-primary)"
                               style={{ flexShrink: 0, marginTop: 4 }}
                             />
                           )}
@@ -736,9 +852,29 @@ export function App() {
                 />
               ) : (
                 <div className="empty-state">
-                  <BrandIcon size={44} />
-                  <h3>选择一份学习资料开始阅读与整理</h3>
-                  <p>左侧选取资料，或点击右上角「+ 收集」，以 LaTeX 书刊排版呈现精华笔记与复习闪卡。</p>
+                  <BrandIcon size={48} />
+                  <h3>开始你的第一页折页笔记</h3>
+                  <p>
+                    支持文字、链接、手机拍照/截图与 PDF。配置 AI 密钥后可一键生成 LaTeX 精华笔记与闪卡，并支持手机与平板多端云同步。
+                  </p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => setCaptureOpen(true)}
+                    >
+                      <Plus size={16} />
+                      <span>收集新资料</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => setActiveTab('settings')}
+                    >
+                      <Cloud size={15} />
+                      <span>配置同步 / AI 密钥</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </section>
@@ -784,9 +920,13 @@ export function App() {
           <SettingsView
             settings={settings}
             typography={typography}
+            syncSettings={syncSettings}
+            syncing={syncing}
             templates={templates}
             onSaveSettings={handleSaveSettings}
             onChangeTypography={handleChangeTypography}
+            onSaveSyncSettings={handleSaveSyncSettings}
+            onTriggerSync={(override) => handleRunSync(override, false)}
             onAddTemplate={handleAddTemplate}
             onDeleteTemplate={handleDeleteTemplate}
             onDataChanged={async (msg) => {

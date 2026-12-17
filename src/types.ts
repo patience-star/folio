@@ -101,9 +101,12 @@ export type FontPresetId = 'wenkai' | 'serif' | 'xiaowei' | 'sans';
 
 export type FontScale = 'normal' | 'large' | 'xlarge';
 
+export type ThemeMode = 'system' | 'light' | 'dark';
+
 export interface TypographySettings {
   fontPreset: FontPresetId;
   fontScale: FontScale;
+  themeMode: ThemeMode;
 }
 
 export interface QAMessage {
@@ -122,4 +125,26 @@ export interface CoachMessage {
   mode: CoachMode;
   content: string;
   createdAt: number;
+}
+
+export type SyncProvider = 'none' | 'github-gist' | 'webdav';
+
+export interface SyncSettings {
+  provider: SyncProvider;
+  /** GitHub Personal Access Token with only `gist` scope */
+  githubToken: string;
+  /** Existing private Gist ID (auto-created/discovered if empty) */
+  githubGistId: string;
+  /** WebDAV endpoint URL (e.g. https://dav.jianguoyun.com/dav/Folio/) */
+  webdavUrl: string;
+  webdavUsername: string;
+  webdavPassword: string;
+  autoSync: boolean;
+  lastSyncedAt?: number;
+}
+
+export interface SyncTombstone {
+  id: string;
+  table: 'items' | 'outputs' | 'flashcards' | 'templates' | 'qaMessages' | 'coachMessages';
+  deletedAt: number;
 }

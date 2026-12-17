@@ -7,9 +7,10 @@ import type {
   QAMessage,
   StudyItem,
   StudyOutput,
+  SyncSettings,
+  SyncTombstone,
 } from '../types';
 import { DEFAULT_TEMPLATES } from '../data/defaultTemplates';
-import { DEMO_FLASHCARDS, DEMO_ITEMS, DEMO_OUTPUTS } from '../data/demoSeed';
 
 class FolioDatabase extends Dexie {
   items!: Table<StudyItem, string>;
@@ -18,6 +19,7 @@ class FolioDatabase extends Dexie {
   templates!: Table<AITemplate, string>;
   qaMessages!: Table<QAMessage, string>;
   coachMessages!: Table<CoachMessage, string>;
+  tombstones!: Table<SyncTombstone, string>;
 
   constructor() {
     super('FolioDB');
@@ -42,13 +44,23 @@ class FolioDatabase extends Dexie {
       qaMessages: 'id, itemId, createdAt',
       coachMessages: 'id, createdAt',
     });
+    this.version(4).stores({
+      items: 'id, status, sourceType, starred, createdAt, updatedAt, *tags',
+      outputs: 'id, itemId, templateId, format, createdAt',
+      flashcards: 'id, itemId, nextReviewAt, createdAt',
+      templates: 'id, isBuiltIn, createdAt',
+      qaMessages: 'id, itemId, createdAt',
+      coachMessages: 'id, createdAt',
+      tombstones: 'id, table, deletedAt',
+    });
   }
 }
 
 export const db = new FolioDatabase();
 
 const SETTINGS_KEY = 'folio.ai.settings.v1';
-const SEEDED_KEY = 'folio.seeded.v1';
+const SYNC_SETTINGS_KEY = 'folio.sync.settings.v15';
+const DEMO_CLEANUP_KEY = 'folio.demo.cleaned.v15';
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
   provider: 'demo',
@@ -58,6 +70,17 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
   openaiApiKey: '',
   openaiModel: 'gpt-4o-mini',
   autoTag: true,
+};
+
+export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
+  provider: 'none',
+  githubToken: '',
+  githubGistId: '',
+  webdavUrl: '',
+  webdavUsername: '',
+  webdavPassword: '',
+  autoSync: false,
+  lastSyncedAt: undefined,
 };
 
 export function loadAISettings(): AISettings {
@@ -74,46 +97,114 @@ export function saveAISettings(settings: AISettings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
+export function loadSyncSettings(): SyncSettings {
+  try {
+    const raw = localStorage.getItem(SYNC_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SYNC_SETTINGS };
+    return { ...DEFAULT_SYNC_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_SYNC_SETTINGS };
+  }
+}
+
+export function saveSyncSettings(settings: SyncSettings): void {
+  localStorage.setItem(SYNC_SETTINGS_KEY, JSON.stringify(settings));
+}
+
 export async function initializeDatabase(): Promise<void> {
+  // Always ensure the 5 built-in AI templates exist
   const existingTemplates = await db.templates.count();
   if (existingTemplates === 0) {
     await db.templates.bulkPut(DEFAULT_TEMPLATES);
   }
 
-  const alreadySeeded = localStorage.getItem(SEEDED_KEY);
-  if (!alreadySeeded) {
-    const itemCount = await db.items.count();
-    if (itemCount === 0) {
-      await db.transaction('rw', db.items, db.outputs, db.flashcards, async () => {
-        await db.items.bulkPut(DEMO_ITEMS);
-        await db.outputs.bulkPut(DEMO_OUTPUTS);
-        await db.flashcards.bulkPut(DEMO_FLASHCARDS);
-      });
-    }
-    localStorage.setItem(SEEDED_KEY, '1');
+  // One-time cleanup of legacy v0.1 demo-* seed entries without touching real user data
+  if (!localStorage.getItem(DEMO_CLEANUP_KEY)) {
+    await db.transaction(
+      'rw',
+      [db.items, db.outputs, db.flashcards, db.qaMessages],
+      async () => {
+        const legacyItems = await db.items.filter((i) => i.id.startsWith('demo-item-')).primaryKeys();
+        const legacyOutputs = await db.outputs.filter((o) => o.id.startsWith('demo-out-')).primaryKeys();
+        const legacyCards = await db.flashcards.filter((c) => c.id.startsWith('demo-card-')).primaryKeys();
+        if (legacyItems.length) {
+          await db.items.bulkDelete(legacyItems);
+          for (const itemId of legacyItems) {
+            await db.outputs.where('itemId').equals(itemId).delete();
+            await db.flashcards.where('itemId').equals(itemId).delete();
+            await db.qaMessages.where('itemId').equals(itemId).delete();
+          }
+        }
+        if (legacyOutputs.length) await db.outputs.bulkDelete(legacyOutputs);
+        if (legacyCards.length) await db.flashcards.bulkDelete(legacyCards);
+      }
+    );
+    localStorage.setItem(DEMO_CLEANUP_KEY, '1');
   }
 }
 
-export async function resetDemoData(): Promise<void> {
-  await db.transaction('rw', db.items, db.outputs, db.flashcards, db.templates, async () => {
-    await db.items.bulkPut(DEMO_ITEMS);
-    await db.outputs.bulkPut(DEMO_OUTPUTS);
-    await db.flashcards.bulkPut(DEMO_FLASHCARDS);
-    await db.templates.bulkPut(DEFAULT_TEMPLATES);
+export async function deleteItemCascade(itemId: string): Promise<void> {
+  const now = Date.now();
+  await db.transaction(
+    'rw',
+    [db.items, db.outputs, db.flashcards, db.qaMessages, db.tombstones],
+    async () => {
+      const outKeys = await db.outputs.where('itemId').equals(itemId).primaryKeys();
+      const cardKeys = await db.flashcards.where('itemId').equals(itemId).primaryKeys();
+      const qaKeys = await db.qaMessages.where('itemId').equals(itemId).primaryKeys();
+
+      await db.items.delete(itemId);
+      await db.outputs.where('itemId').equals(itemId).delete();
+      await db.flashcards.where('itemId').equals(itemId).delete();
+      await db.qaMessages.where('itemId').equals(itemId).delete();
+
+      const graves: SyncTombstone[] = [
+        { id: itemId, table: 'items', deletedAt: now },
+        ...outKeys.map((id) => ({ id, table: 'outputs' as const, deletedAt: now })),
+        ...cardKeys.map((id) => ({ id, table: 'flashcards' as const, deletedAt: now })),
+        ...qaKeys.map((id) => ({ id, table: 'qaMessages' as const, deletedAt: now })),
+      ];
+      await db.tombstones.bulkPut(graves);
+    }
+  );
+}
+
+export async function deleteTemplateTracked(id: string): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', [db.templates, db.tombstones], async () => {
+    await db.templates.delete(id);
+    await db.tombstones.put({ id, table: 'templates', deletedAt: now });
   });
 }
 
-export async function deleteItemCascade(itemId: string): Promise<void> {
-  await db.transaction('rw', db.items, db.outputs, db.flashcards, db.qaMessages, async () => {
-    await db.items.delete(itemId);
-    await db.outputs.where('itemId').equals(itemId).delete();
-    await db.flashcards.where('itemId').equals(itemId).delete();
+export async function clearQATracked(itemId: string): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', [db.qaMessages, db.tombstones], async () => {
+    const keys = await db.qaMessages.where('itemId').equals(itemId).primaryKeys();
     await db.qaMessages.where('itemId').equals(itemId).delete();
+    if (keys.length) {
+      await db.tombstones.bulkPut(
+        keys.map((id) => ({ id, table: 'qaMessages' as const, deletedAt: now }))
+      );
+    }
+  });
+}
+
+export async function clearCoachTracked(): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', [db.coachMessages, db.tombstones], async () => {
+    const keys = await db.coachMessages.toCollection().primaryKeys();
+    await db.coachMessages.clear();
+    if (keys.length) {
+      await db.tombstones.bulkPut(
+        keys.map((id) => ({ id, table: 'coachMessages' as const, deletedAt: now }))
+      );
+    }
   });
 }
 
 export interface FolioBackupPayload {
-  version: 3;
+  version: 4;
   exportedAt: string;
   items: StudyItem[];
   outputs: StudyOutput[];
@@ -121,20 +212,23 @@ export interface FolioBackupPayload {
   templates: AITemplate[];
   qaMessages: QAMessage[];
   coachMessages: CoachMessage[];
+  tombstones?: SyncTombstone[];
 }
 
-export async function exportFullBackupJson(): Promise<string> {
-  const [items, outputs, flashcards, templates, qaMessages, coachMessages] = await Promise.all([
-    db.items.toArray(),
-    db.outputs.toArray(),
-    db.flashcards.toArray(),
-    db.templates.toArray(),
-    db.qaMessages.toArray(),
-    db.coachMessages.toArray(),
-  ]);
+export async function getFullVaultPayload(): Promise<FolioBackupPayload> {
+  const [items, outputs, flashcards, templates, qaMessages, coachMessages, tombstones] =
+    await Promise.all([
+      db.items.toArray(),
+      db.outputs.toArray(),
+      db.flashcards.toArray(),
+      db.templates.toArray(),
+      db.qaMessages.toArray(),
+      db.coachMessages.toArray(),
+      db.tombstones.toArray(),
+    ]);
 
-  const payload: FolioBackupPayload = {
-    version: 3,
+  return {
+    version: 4,
     exportedAt: new Date().toISOString(),
     items,
     outputs,
@@ -142,7 +236,40 @@ export async function exportFullBackupJson(): Promise<string> {
     templates,
     qaMessages,
     coachMessages,
+    tombstones,
   };
+}
+
+export async function applyVaultPayload(payload: FolioBackupPayload): Promise<void> {
+  await db.transaction(
+    'rw',
+    [db.items, db.outputs, db.flashcards, db.templates, db.qaMessages, db.coachMessages, db.tombstones],
+    async () => {
+      await db.items.clear();
+      await db.outputs.clear();
+      await db.flashcards.clear();
+      await db.templates.clear();
+      await db.qaMessages.clear();
+      await db.coachMessages.clear();
+      await db.tombstones.clear();
+
+      if (payload.items.length) await db.items.bulkPut(payload.items);
+      if (payload.outputs.length) await db.outputs.bulkPut(payload.outputs);
+      if (payload.flashcards.length) await db.flashcards.bulkPut(payload.flashcards);
+      if (payload.templates.length) {
+        await db.templates.bulkPut(payload.templates);
+      } else {
+        await db.templates.bulkPut(DEFAULT_TEMPLATES);
+      }
+      if (payload.qaMessages.length) await db.qaMessages.bulkPut(payload.qaMessages);
+      if (payload.coachMessages.length) await db.coachMessages.bulkPut(payload.coachMessages);
+      if (payload.tombstones?.length) await db.tombstones.bulkPut(payload.tombstones);
+    }
+  );
+}
+
+export async function exportFullBackupJson(): Promise<string> {
+  const payload = await getFullVaultPayload();
   return JSON.stringify(payload, null, 2);
 }
 
@@ -154,7 +281,7 @@ export async function importFullBackupJson(rawJson: string): Promise<{ items: nu
 
   await db.transaction(
     'rw',
-    [db.items, db.outputs, db.flashcards, db.templates, db.qaMessages, db.coachMessages],
+    [db.items, db.outputs, db.flashcards, db.templates, db.qaMessages, db.coachMessages, db.tombstones],
     async () => {
       if (parsed.items?.length) await db.items.bulkPut(parsed.items);
       if (parsed.outputs?.length) await db.outputs.bulkPut(parsed.outputs);
@@ -162,6 +289,7 @@ export async function importFullBackupJson(rawJson: string): Promise<{ items: nu
       if (parsed.templates?.length) await db.templates.bulkPut(parsed.templates);
       if (parsed.qaMessages?.length) await db.qaMessages.bulkPut(parsed.qaMessages);
       if (parsed.coachMessages?.length) await db.coachMessages.bulkPut(parsed.coachMessages);
+      if (parsed.tombstones?.length) await db.tombstones.bulkPut(parsed.tombstones);
     }
   );
 

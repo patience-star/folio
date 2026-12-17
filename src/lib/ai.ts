@@ -37,18 +37,18 @@ export async function organizeWithAI(
   settings: AISettings
 ): Promise<AIOrganizeResult> {
   if (settings.provider === 'demo') {
-    return runDemoOrganize(item, template);
+    return runLocalOfflineOrganize(item, template);
   }
 
   if (settings.provider === 'gemini') {
     if (!settings.geminiApiKey.trim()) {
-      throw new Error('请先在「设置」中填写你的 Gemini API Key，或切换回免 Key 演示模式。');
+      throw new Error('请先在「设置」中填写你的 Gemini API Key，或切换为离线基础整理。');
     }
     return runGeminiOrganize(item, template, settings);
   }
 
   if (!settings.openaiApiKey.trim()) {
-    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key，或切换回免 Key 演示模式。');
+    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key，或切换为离线基础整理。');
   }
   return runOpenAICompatibleOrganize(item, template, settings);
 }
@@ -259,7 +259,7 @@ async function runOpenAICompatibleOrganize(
         {
           role: 'system',
           content:
-            '你是 Folio（折页）的极简学习整理助手。请严格按照要求仅输出合法 JSON，不要附带任何 Markdown 代码块以外的解释文字。',
+            '你是 Folio（折页）的极简学术与学习整理助手。请严格按照要求仅输出合法 JSON，数学公式使用标准 LaTeX（行内 $...$，独立 $$...$$）。',
         },
         {
           role: 'user',
@@ -294,7 +294,6 @@ function extractJsonObject(raw: string): Record<string, unknown> {
   try {
     return JSON.parse(trimmed) as Record<string, unknown>;
   } catch {
-    // Strip markdown fences if present
     const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (fenceMatch?.[1]) {
       return JSON.parse(fenceMatch[1].trim()) as Record<string, unknown>;
@@ -401,70 +400,66 @@ function parseStructuredResponse(
 }
 
 /* ============================================================================
- * 4. Zero-Key Curated Demo Mode Simulator
+ * 4. Lightweight Local Offline Organizer (Zero Hardcoded Demo Data)
  * ========================================================================== */
 
-async function runDemoOrganize(
+async function runLocalOfflineOrganize(
   item: StudyItem,
   template: AITemplate
 ): Promise<AIOrganizeResult> {
-  // Brief natural delay so users feel the AI processing interaction
-  await new Promise((r) => setTimeout(r, 650));
+  await new Promise((r) => setTimeout(r, 320));
 
-  const isTransformerDemo =
-    item.id === 'demo-item-3' || /transformer|attention|自注意力/i.test(item.title + item.rawContent);
+  const displayMathBlocks: string[] = [];
+  const rawWithoutDisplayMath = (item.rawContent || '').replace(/\$\$[\s\S]*?\$\$/g, (m) => {
+    displayMathBlocks.push(m.trim());
+    return '';
+  });
 
-  if (isTransformerDemo) {
-    return buildTransformerDemoResult(template);
-  }
-
-  const sentences = (item.rawContent || item.title)
+  const sentences = rawWithoutDisplayMath
     .split(/[。\n！？!?]+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 6);
+    .filter((s) => s.length >= 4);
 
-  const keyPoint1 = sentences[0] || item.title;
-  const keyPoint2 = sentences[1] || '拆解核心概念与上下游逻辑关系，避免孤立记忆。';
-  const keyPoint3 = sentences[2] || '将结论转化为可复盘的问题或实操动作，才能避免收藏吃灰。';
+  const p1 = sentences[0] || item.title;
+  const p2 = sentences[1] || '在「设置」中填入 Gemini 或 OpenAI 兼容 API Key，即可启用真实多模态深度整理。';
+  const p3 = sentences[2] || '将整理后的核心要点转化为复习闪卡，按遗忘曲线定期回顾。';
+
   const tags = item.tags.filter((t) => t !== '待整理').slice(0, 3);
-  if (tags.length === 0) tags.push('演示整理', '知识卡片');
 
   if (template.format === 'flashcards') {
+    const cards: GeneratedCardDraft[] = [
+      {
+        front: `「${item.title}」最核心的主旨或结论是什么？`,
+        back: displayMathBlocks[0] ? `${p1}\n\n${displayMathBlocks[0]}` : p1,
+        hint: '先用自己的话复述关键点',
+      },
+      ...(sentences.length > 1
+        ? [
+            {
+              front: `在「${item.title}」中，支撑上述结论的关键细节是什么？`,
+              back: p2,
+              hint: '关注原因、条件或步骤',
+            },
+          ]
+        : []),
+    ];
     return {
       tags,
-      summary: '（演示模式）已为你提炼 3 张复习闪卡并自动加入每日队列。配置 API Key 后即可深度解析任意图片、PDF 与长文。',
-      flashcards: [
-        {
-          front: `关于「${item.title}」，最核心的一句话结论是什么？`,
-          back: keyPoint1,
-          hint: '先用自己的话复述主旨',
-        },
-        {
-          front: `在「${item.title}」中，支撑核心观点的关键机制或细节是什么？`,
-          back: keyPoint2,
-          hint: '关注因果或组成要素',
-        },
-        {
-          front: `如果要在明天的学习或实践中用上「${item.title}」，第一步该怎么做？`,
-          back: keyPoint3,
-          hint: '结合具体使用场景',
-        },
-      ],
-      usedProvider: '免 Key 演示模式',
+      summary: `（本地离线基础拆解）已提炼 ${cards.length} 张闪卡。接入 API Key 后可深度解析任意长文、图片与 PDF。`,
+      flashcards: cards,
+      usedProvider: '本地基础整理',
     };
   }
 
   if (template.format === 'checklist') {
-    return {
-      tags,
-      checklist: [
-        { id: uid('ck'), text: `明确「${item.title}」的核心目标与适用场景`, note: keyPoint1, done: false },
-        { id: uid('ck'), text: '提取 2~3 个关键概念并写下自己的理解', note: keyPoint2, done: false },
-        { id: uid('ck'), text: '对照实操或习题完成一次独立复现', note: keyPoint3, done: false },
-        { id: uid('ck'), text: '在 Folio 中生成闪卡并完成次日首次复习', note: '配置 Gemini/OpenAI Key 后可自动深度拆解', done: false },
-      ],
-      usedProvider: '免 Key 演示模式',
-    };
+    const steps: ChecklistEntry[] = (sentences.length ? sentences.slice(0, 5) : [p1, p2]).map(
+      (line) => ({
+        id: uid('ck'),
+        text: line.slice(0, 64),
+        done: false,
+      })
+    );
+    return { tags, checklist: steps, usedProvider: '本地基础整理' };
   }
 
   if (template.format === 'terms') {
@@ -472,104 +467,30 @@ async function runDemoOrganize(
       tags,
       terms: [
         {
-          term: item.title.slice(0, 18),
-          subtitle: '核心主题 · Core Topic',
-          definition: keyPoint1,
-          example: '当前为免 Key 演示提取结果；在「设置」填入 API Key 后可精准识别图片与 PDF 中的专业术语。',
-        },
-        {
-          term: '关键机制',
-          subtitle: 'Key Mechanism',
-          definition: keyPoint2,
-          example: keyPoint3,
+          term: item.title.slice(0, 22),
+          subtitle: '核心主题',
+          definition: p1,
+          example: sentences[1] || undefined,
         },
       ],
-      usedProvider: '免 Key 演示模式',
+      usedProvider: '本地基础整理',
     };
   }
 
-  const isFeynman = template.id === 'tpl-feynman' || /费曼|白话/.test(template.name);
-  const markdown = isFeynman
-    ? `### 一句大白话类比\n把 **${item.title}** 想象成「给大脑建索引目录」：与其把整堆资料原封不动塞进仓库，不如先贴好清晰标签，等需要时一秒就能抽出来。\n\n### 拆开来看其实就三件事\n- **核心要点**：${keyPoint1}\n- **底层逻辑**：${keyPoint2}\n- **怎么落地**：${keyPoint3}\n\n### 新手避坑提醒\n> 当前处于「免 Key 演示模式」。在底部 **设置** 中填入你的 Gemini 或 OpenAI 兼容 Key 后，AI 会真正精读你的文字、拍照书页、截图和 PDF 并按模板深度改写！`
-    : `### 一句话核心结论\n**${keyPoint1}**\n\n### 结构化要点\n- **核心内容**：${keyPoint2}\n- **实践延伸**：${keyPoint3}\n- **当前模板**：${template.name}\n\n> 💡 提示：这是「免 Key 演示模式」生成的示例结构。在 **设置** 中接入 Gemini 或 OpenAI 兼容 API Key 后，即可启用真实多模态 AI 深度整理。`;
+  const markdown = [
+    `## 核心摘录`,
+    `**${p1}**`,
+    ...(displayMathBlocks.length ? ['', ...displayMathBlocks] : []),
+    '',
+    '### 分点梳理',
+    ...(sentences.length > 1
+      ? sentences.slice(1, 6).map((s) => `- ${s}`)
+      : [`- ${p2}`, `- ${p3}`]),
+    '',
+    '> 提示：当前未配置大模型 API Key，以上为本地基础整理结果。前往「设置」填入 Gemini 或 OpenAI 兼容密钥，即可解锁真实 AI 深度改写与图片/PDF 识别。',
+  ].join('\n');
 
-  return { tags, markdown, usedProvider: '免 Key 演示模式' };
-}
-
-function buildTransformerDemoResult(template: AITemplate): AIOrganizeResult {
-  const tags = ['AI', 'Transformer', '深度学习'];
-
-  if (template.format === 'flashcards') {
-    return {
-      tags,
-      summary: '已从自注意力机制摘录中提炼 3 张含 LaTeX 公式的考点闪卡，并加入今日复习。',
-      flashcards: [
-        {
-          front: 'Transformer 为什么要在缩放点积注意力中除以 $\\sqrt{d_k}$？',
-          back: '当特征维度 $d_k$ 较大时，点积 $q \\cdot k$ 的方差会线性放大至 $d_k$，使 $\\operatorname{softmax}$ 进入极窄饱和区、梯度趋近于 $0$。除以 $\\sqrt{d_k}$ 可将方差稳定回 $1$，保证反向传播梯度健康。',
-          hint: '关键词：方差放大、$\\operatorname{softmax}$ 饱和、梯度消失',
-        },
-        {
-          front: '写出缩放点积自注意力公式，并说明 $Q, K, V$ 的分工。',
-          back: '$$\\operatorname{Attention}(Q, K, V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^{\\top}}{\\sqrt{d_k}}\\right) V$$\n其中 $Q$（Query）代表检索意图，$K$（Key）代表匹配索引，$V$（Value）承载实际语义内容。',
-          hint: '类比图书馆检索：查询词 / 索引标签 / 书籍正文',
-        },
-        {
-          front: '相比循环网络（RNN），多头自注意力在路径长度与并行性上有什么本质优势？',
-          back: '任意两个位置之间的信号传递路径长度恒为 $\\mathcal{O}(1)$（RNN 为 $\\mathcal{O}(n)$），天然擅长长距离依赖，且摆脱时间步串行限制，可充分释放 GPU 矩阵并行算力。',
-          hint: '对比路径长度 $\\mathcal{O}(1)$ vs $\\mathcal{O}(n)$',
-        },
-      ],
-      usedProvider: '免 Key 演示模式',
-    };
-  }
-
-  if (template.format === 'checklist') {
-    return {
-      tags,
-      checklist: [
-        { id: uid('ck'), text: '手写推导 $Q, K, V$ 三个线性投影矩阵的维度变换', note: '从 $(n, d_{\\text{model}})$ 映射至多头 $(h, n, d_k)$，其中 $d_k = d_{\\text{model}} / h$', done: false },
-        { id: uid('ck'), text: '验证缩放因子 $1/\\sqrt{d_k}$ 对 $\\operatorname{softmax}$ 梯度分布的影响', note: '对比 $d_k = 64$ 时未缩放与缩放后的注意力权重熵值', done: false },
-        { id: uid('ck'), text: '区分 Encoder 双向注意力与 Decoder 因果掩码（Causal Mask）', note: '预测下一词元时将上三角未来位置置为 $-\\infty$', done: false },
-        { id: uid('ck'), text: '在 Folio 复习页完成 3 张自注意力考点卡片自测', note: '合上笔记能独立写出核心公式与 $Q/K/V$ 含义即算过关', done: false },
-      ],
-      usedProvider: '免 Key 演示模式',
-    };
-  }
-
-  if (template.format === 'terms') {
-    return {
-      tags,
-      terms: [
-        {
-          term: 'Scaled Dot-Product Attention',
-          subtitle: '$\\operatorname{softmax}(QK^{\\top}/\\sqrt{d_k})V$',
-          definition: '让序列中的每个词元直接与全部位置计算相关性权重，再对语义向量 $V$ 加权汇总。',
-          example: '理解「苹果发布新款手机，它卖得很火」时，自注意力会把「它」的高权重直接连向「手机」。',
-        },
-        {
-          term: 'Multi-Head Attention',
-          subtitle: '$\\operatorname{Concat}(\\text{head}_1, \\dots, \\text{head}_h) W^O$',
-          definition: '并行运行 $h$ 组独立的注意力投影子空间，让模型同时捕捉语法结构、指代关系与全局语义。',
-          example: '在 $d_{\\text{model}} = 512$、$h = 8$ 时，每个注意力头专注一个 $d_k = 64$ 的子空间。',
-        },
-        {
-          term: 'Positional Encoding',
-          subtitle: '位置编码 · $\\sin / \\cos$',
-          definition: '因自注意力对词序置换不变，需向输入向量注入正弦或旋转位置信息以恢复先后次序。',
-          example: '没有位置编码时，「猫追狗」与「狗追猫」在自注意力眼里完全等价。',
-        },
-      ],
-      usedProvider: '免 Key 演示模式',
-    };
-  }
-
-  const isFeynman = template.id === 'tpl-feynman' || /费曼|白话/.test(template.name);
-  const markdown = isFeynman
-    ? `## 一个秒懂的生活类比\n想象你在一场圆桌讨论里听大家发言：**自注意力机制（Self-Attention）** 就像每个词手里都拿着三张卡：\n- **$Q$（需求卡 / Query）**：我现在想听懂什么信息？\n- **$K$（名片卡 / Key）**：我身上贴着什么检索标签？\n- **$V$（干货卡 / Value）**：我实际携带的语义内容是什么？\n\n$$\n\\operatorname{Attention}(Q, K, V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^{\\top}}{\\sqrt{d_k}}\\right) V\n$$\n\n每当轮到你整理思路，你把自己的 $Q$ 和全场所有人的 $K$ 做点积匹配：最对口的人分给 $80\\%$ 注意力，不相关的只给 $5\\%$，最后按权重把大家的 $V$ 融合成你此刻的理解。\n\n### 为什么比传统 RNN 强得多？\n- 老式 RNN 像传话游戏，信号从第 $1$ 步传到第 $n$ 步需要 $\\mathcal{O}(n)$ 步，既无法并行又容易忘掉开头；\n- Transformer 让序列任意两点以 $\\mathcal{O}(1)$ 路径直连，既能全面释放 GPU 并行算力，又能瞬间呼应长文首尾。\n\n> **常见误区纠正**：$Q, K, V$ 并不是人工标好的固定标签，而是同一个输入向量 $X$ 分别乘以三组可学习投影矩阵 $W^Q, W^K, W^V$ 在训练中自动演化出来的。`
-    : `## 核心定理与公式\n**Transformer 用可全并行的自注意力机制取代了串行 RNN，使序列中任意两个位置的依赖路径缩短至常数级 $\\mathcal{O}(1)$。**\n\n$$\n\\operatorname{Attention}(Q, K, V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^{\\top}}{\\sqrt{d_k}}\\right) V\n$$\n\n### 结构化要点\n- **三元组分工**：$Q = XW^Q$ 发起检索意图，$K = XW^K$ 提供索引特征，$V = XW^V$ 承载被聚合的语义内容。\n- **缩放因子 $\\frac{1}{\\sqrt{d_k}}$**：当向量维度 $d_k$ 增大时，点积方差按 $d_k$ 增长；除以 $\\sqrt{d_k}$ 可防止 $\\operatorname{softmax}$ 饱和导致梯度消失。\n- **多头投影（Multi-Head）**：并行运行 $h$ 组子空间注意力并将结果拼接为 $\\operatorname{Concat}(\\text{head}_1, \\dots, \\text{head}_h)W^O$，同时建模语法、指代与语义。\n\n> **深层洞察**：纯自注意力具有置换等变性（不感知先后顺序），因此必须配合位置编码（如正弦编码或 RoPE）才能完整刻画序列结构。`;
-
-  return { tags, markdown, usedProvider: '免 Key 演示模式' };
+  return { tags, markdown, usedProvider: '本地基础整理' };
 }
 
 /* ============================================================================
@@ -599,7 +520,8 @@ export async function askItemQuestion(
   settings: AISettings
 ): Promise<string> {
   if (settings.provider === 'demo') {
-    return runDemoQA(item, question);
+    await new Promise((r) => setTimeout(r, 260));
+    return `你正在围绕《${item.title}》提问：「${question}」。\n\n当前尚未配置大模型 API Key，因此仅处于本地离线状态。前往顶部 **「设置」** 填入你的 **Gemini** 或 **OpenAI 兼容（如 DeepSeek / 通义千问）** API Key 后，AI 助教会立刻结合这份资料的正文、图片与 PDF 为你深度解答并推导公式。`;
   }
 
   const systemPrompt =
@@ -609,7 +531,7 @@ export async function askItemQuestion(
 
   if (settings.provider === 'gemini') {
     if (!settings.geminiApiKey.trim()) {
-      throw new Error('请先在「设置」中填写你的 Gemini API Key，或切换回免 Key 演示模式。');
+      throw new Error('请先在「设置」中填写你的 Gemini API Key。');
     }
 
     const ai = new GoogleGenAI({ apiKey: settings.geminiApiKey.trim() });
@@ -655,7 +577,7 @@ export async function askItemQuestion(
   }
 
   if (!settings.openaiApiKey.trim()) {
-    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key，或切换回免 Key 演示模式。');
+    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key。');
   }
 
   const baseUrl = (settings.openaiBaseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
@@ -687,44 +609,6 @@ export async function askItemQuestion(
   const answer = data.choices?.[0]?.message?.content?.trim() ?? '';
   if (!answer) throw new Error('模型返回为空，请重试。');
   return answer;
-}
-
-async function runDemoQA(item: StudyItem, question: string): Promise<string> {
-  await new Promise((r) => setTimeout(r, 550));
-  const q = question.toLowerCase();
-  const text = `${item.title} ${item.rawContent}`;
-  const isTransformer = /transformer|attention|自注意力/i.test(text);
-  const isMemory = /遗忘|回忆|间隔|sm-2/i.test(text);
-
-  if (/考考|测验|出.*题|quiz/.test(q)) {
-    if (isTransformer) {
-      return `### 随堂小测验\n\n假设你把缩放点积注意力中的 $\\frac{1}{\\sqrt{d_k}}$ 删掉，并且把隐藏层维度从 $d_k = 16$ 扩大到 $d_k = 1024$。请问在反向传播训练时，**最先会出现什么异常现象？为什么？**\n\n> 先在心里想 10 秒再回复我你的答案；也可以点下方「存为复习闪卡」以后反复自测！`;
-    }
-    if (isMemory) {
-      return `### 随堂小测验\n\n小明为了准备期末考试，把同一章重点用荧光笔反复读了 $5$ 遍，感觉非常眼熟；小红只读了 $1$ 遍，然后合上书用 $3$ 分钟默写核心框架。一周后谁的留存率更高？用公式 $R(t) = e^{-t/S}$ 里的哪个参数解释？\n\n> 提示：思考「被动眼熟」与「主动提取」对稳定性 $S$ 的影响。`;
-    }
-    return `### 随堂小测验\n\n如果不看「${item.title}」的原文，你能用 **不超过两句话** 向一位完全没接触过这个主题的朋友讲清楚它最核心解决的问题是什么吗？\n\n> 试着直接打字回答我，或者在「设置」填入自己的 API Key 解锁深度追问。`;
-  }
-
-  if (/公式|推导|为什么|d_k|softmax|r\(t\)|数学/.test(q)) {
-    if (isTransformer) {
-      return `### 一步步拆解 $\\frac{1}{\\sqrt{d_k}}$ 的推导\n\n假设查询向量 $q$ 和键向量 $k$ 的每个分量都独立同分布，满足均值为 $0$、方差为 $1$，那么它们的点积：\n\n$$\nq \\cdot k = \\sum_{i=1}^{d_k} q_i k_i\n$$\n\n- **期望**：$\\mathbb{E}[q \\cdot k] = 0$\n- **方差**：$\\operatorname{Var}(q \\cdot k) = \\sum_{i=1}^{d_k} \\operatorname{Var}(q_i k_i) = d_k$\n\n因此随着 $d_k$ 增大，点积标准差会膨胀到 $\\sqrt{d_k}$，导致 $\\operatorname{softmax}$ 输出逼近 $0$ 或 $1$，导数趋近于 $0$（梯度消失）。把它除以 $\\sqrt{d_k}$ 后，方差重新回到 $1$，训练瞬间稳定。`;
-    }
-    if (isMemory) {
-      return `### 拆解遗忘曲线公式 $R(t) = e^{-t / S}$\n\n- **$R(t) \\in (0, 1]$**：经过时间 $t$ 后，你还能成功回忆起这条知识的概率。\n- **$S > 0$（稳定性）**：代表记忆的「抗遗忘能力」。每经历一次成功的**主动回忆**，$S$ 就会显著变大。\n\n例如：若 $S_1 = 2$ 天，过 $2$ 天后留存率降到 $e^{-1} \\approx 36.8\\%$；当你及时复习一次把稳定性提升到 $S_2 = 10$ 天后，同样过 $2$ 天留存率高达 $e^{-0.2} \\approx 81.9\\%$！`;
-    }
-  }
-
-  if (/例子|类比|通俗|白话|怎么理解/.test(q)) {
-    if (isTransformer) {
-      return `### 用「图书馆查资料」秒懂自注意力\n\n- **$Q$（Query）**：你走进图书馆时心里带着的问题，比如「深度学习优化器」。\n- **$K$（Key）**：每本书书脊上的目录标签。\n- **$V$（Value）**：每本书翻开后的真正正文内容。\n\n自注意力做的事情就是拿你的问题 $Q$ 扫一遍所有书脊 $K$，给最相关的书打高分（经 $\\operatorname{softmax}$ 归一化成百分比），最后按分数加权汇总书里的干货 $V$。`;
-    }
-    if (isMemory) {
-      return `### 用「森林里踩小路」理解主动回忆\n\n- **反复划重点**：像坐观光车沿着柏油路看风景，看似轻松，但你并没有在森林里开辟属于自己的路。\n- **主动回忆**：像合上地图自己找路走出森林，虽然第一次很费劲，但每走一次，草丛里的路径就被踩得更宽更清晰——这就是大脑强化提取通道的过程。`;
-    }
-  }
-
-  return `### 关于你的提问：「${question}」\n\n结合《${item.title}》，可以抓住这条主线来理解：\n\n- **核心抓手**：先明确这段内容想解决的矛盾是什么，再去看它提出的机制或公式。\n- **防遗忘小动作**：如果这段解释正好解开了你的疑惑，直接点下方 **「存为复习闪卡」**，系统会自动把它送进你的 SM-2 每日复习队列。\n\n> 💡 当前为「免 Key 演示模式」。在右上角 **设置与模板** 填入你的 Gemini 或 OpenAI 兼容 Key 后，AI 助教会针对你的任意追问、拍照书页和 PDF 给出深度定制解答。`;
 }
 
 /* ============================================================================
@@ -784,7 +668,13 @@ function buildLibraryDigest(
 
 export async function runAICoach(req: AICoachRequest): Promise<string> {
   if (req.settings.provider === 'demo') {
-    return runDemoCoach(req);
+    await new Promise((r) => setTimeout(r, 260));
+    const dueCount = req.flashcards.filter((c) => c.nextReviewAt <= Date.now()).length;
+    const inboxCount = req.items.filter((i) => i.status === 'inbox').length;
+    if (req.items.length === 0) {
+      return `你的知识库目前是全新的空状态！\n\n1. 先点右上角 **「+ 收集」** 存入你的第一份学习资料（文字、链接、书页照片或 PDF）。\n2. 在 **「设置」** 填入你的 Gemini 或 OpenAI 兼容 API Key，即可开启完整的跨资料串联、苏格拉底引导与费曼抽查。`;
+    }
+    return `## 本地学习概览\n\n当前知识库共有 **${req.items.length} 份资料**（其中 **${inboxCount} 份待整理**），到期复习闪卡 **${dueCount} 张**。\n\n> 当前尚未配置大模型 API Key。前往顶部 **「设置」** 填入你的 Gemini 或 OpenAI 兼容密钥后，AI 辅导家教将读取你的全部真实笔记，为你制定个性排期、跨资料串联并进行一对一追问批改。`;
   }
 
   const systemPrompt = `你是 Folio（折页）的私人 AI 辅导家教。${COACH_MODE_PROMPTS[req.mode]}\n排版要求：使用清晰优雅的中文 Markdown，凡涉及数学公式、复杂度与科学符号，均使用标准 LaTeX（行内 $...$，居中公式 $$...$$）。`;
@@ -793,7 +683,7 @@ export async function runAICoach(req: AICoachRequest): Promise<string> {
 
   if (req.settings.provider === 'gemini') {
     if (!req.settings.geminiApiKey.trim()) {
-      throw new Error('请先在「设置」中填写你的 Gemini API Key，或切换回免 Key 演示模式。');
+      throw new Error('请先在「设置」中填写你的 Gemini API Key。');
     }
     const ai = new GoogleGenAI({ apiKey: req.settings.geminiApiKey.trim() });
     const model = req.settings.geminiModel.trim() || 'gemini-4-hydrogen';
@@ -819,7 +709,7 @@ export async function runAICoach(req: AICoachRequest): Promise<string> {
   }
 
   if (!req.settings.openaiApiKey.trim()) {
-    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key，或切换回免 Key 演示模式。');
+    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key。');
   }
   const baseUrl = (req.settings.openaiBaseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const model = req.settings.openaiModel.trim() || 'gpt-4o-mini';
@@ -851,45 +741,3 @@ export async function runAICoach(req: AICoachRequest): Promise<string> {
   if (!reply) throw new Error('家教返回为空，请重试。');
   return reply;
 }
-
-async function runDemoCoach(req: AICoachRequest): Promise<string> {
-  await new Promise((r) => setTimeout(r, 650));
-  const p = req.userPrompt;
-  const now = Date.now();
-  const dueCount = req.flashcards.filter((c) => c.nextReviewAt <= now).length;
-  const inboxItems = req.items.filter((i) => i.status === 'inbox');
-  const scoped =
-    req.scopedItemIds.length > 0
-      ? req.items.filter((i) => req.scopedItemIds.includes(i.id))
-      : req.items;
-  const titleList = scoped.slice(0, 3).map((i) => `《${i.title}》`).join('、') || '你的学习资料';
-
-  if (/计划|排期|诊断/.test(p)) {
-    const inboxHint =
-      inboxItems.length > 0
-        ? `当前还有 **${inboxItems.length} 份待整理资料**（如《${inboxItems[0].title}》），建议优先用「精华笔记 + 复习闪卡」消化。`
-        : '所有资料均已完成初步整理，非常干净！';
-
-    return `## 今日 25 分钟高效学习路线\n\n我刚刚扫描了你的知识库（共 **${req.items.length} 份资料**，**${dueCount} 张到期闪卡**）：${inboxHint}\n\n1. **前 5 分钟 · 抢救临界遗忘**：先去顶部「复习」页清空当前到期的 **${dueCount} 张闪卡**，趁记忆曲线 $R(t) = e^{-t/S}$ 还没跌破临界点加固稳定性 $S$。\n2. **中间 12 分钟 · 攻克核心难点**：打开 ${inboxItems[0] ? `《${inboxItems[0].title}》` : titleList}，尝试合上笔记自己推导一遍核心公式，遇到卡壳直接在右侧用「问 AI」追问。\n3. **最后 8 分钟 · 费曼复述验收**：切回这里，把模式选为 **「费曼抽查官」**，用 3 句话讲给我听你今天最关键的收获，我来帮你挑漏洞并生成错题闪卡。\n\n> 准备好了吗？告诉我你打算先从哪一步开始，或者直接让我现在出题抽查！`;
-  }
-
-  if (/串联|跨资料|心智模型/.test(p)) {
-    return `## 跨资料知识串联：从「人脑记忆」到「Transformer 注意力」\n\n把你知识库里的 ${titleList} 放在一起看，其实藏着一条非常优美的共同底层逻辑——**「高信噪比的信息检索与权重分配」**：\n\n$$\n\\text{人脑记忆留存：} R(t) = e^{-t/S} \\quad\\longleftrightarrow\\quad \\text{模型动态检索：} \\operatorname{Attention}(Q,K,V) = \\operatorname{softmax}\\!\\left(\\frac{QK^{\\top}}{\\sqrt{d_k}}\\right)V\n$$\n\n- **为什么都会「吃灰 / 遗忘」？** 信息如果只做被动堆叠（反复划重点，或 RNN 盲目压缩进单一隐藏态），检索路径就会衰减失效。\n- **共同解法**：人脑靠 **主动回忆（用问题 $Q$ 去提取记忆内容 $V$）** 强化连接；Transformer 靠 **自注意力直接用 $Q$ 对齐全部 $K$**，把路径长度从 $\\mathcal{O}(n)$ 压缩到 $\\mathcal{O}(1)$。\n- **落到工程体验**：PWA 的「本地优先 + 离线秒开」本质也是把你每天提取知识的摩擦成本降到最低。\n\n> **苏格拉底追问**：照这个类比，你觉得我们在复习闪卡时写下的「问题正面（Front）」，更像自注意力里的 $Q$、$K$ 还是 $V$？为什么？`;
-  }
-
-  if (req.mode === 'feynman' && /抽查|大白话|讲给你听/.test(p)) {
-    return `## 费曼口头抽查 · 第一关\n\n假设我现在是一名完全没学过深度学习的文科朋友，请你用 **3~4 句完全不带拗口行话的大白话**，回答我下面这个问题：\n\n> **「Transformer 里的自注意力机制，为什么偏偏要分成 $Q$、$K$、$V$ 三份，而且算完点积还要除以一个 $\\sqrt{d_k}$？」**\n\n直接在下方输入框把你的讲解发给我，我会像真人家教一样给你打分（满分 $10$ 分）、指出讲得最传神的地方以及隐藏的逻辑漏洞！`;
-  }
-
-  if (req.mode === 'exam' && /出.*题|测验|考考/.test(p)) {
-    return `## 综合应用与推导测验\n\n请不看原资料，尝试回答下面两问（可直接把思路发在输入框里，我来逐条批改）：\n\n1. **公式与直觉题**：已知缩放点积注意力公式为 $\\operatorname{softmax}(QK^{\\top}/\\sqrt{d_k})V$。若输入向量各分量独立且均值为 $0$、方差为 $1$，当维度 $d_k$ 从 $64$ 增大到 $256$ 且**不除以 $\\sqrt{d_k}$** 时，点积的标准差会变成原来的多少倍？这会对反向传播带来什么后果？\n2. **迁移实践题**：结合艾宾浩斯遗忘模型 $R(t) = e^{-t/S}$，说明为什么「学完立刻连看 5 遍」不如「间隔 $1$ 天、$6$ 天各做一次主动回忆」有效？\n\n> 写完后发送给我批改；如果某道题没想透，也可以点下方「存为错题闪卡」收进每日复习队列。`;
-  }
-
-  if (req.mode === 'feynman') {
-    return `## 费曼复述点评（演示模式 · 8.5 / 10 分）\n\n你刚刚的表达抓住了核心脉络：\n\n- **讲得好的地方**：思路清晰，敢于用自己的话组织语言——这本身就是一次高质量的主动回忆，正在拉高记忆稳定性 $S$。\n- **可以更精准的一处**：试着再补充一个**「反例」**（例如：如果不这样做，具体会在什么边界条件下失效？），概念边界会立刻变得刀锋般清晰。\n- **下一步建议**：点下方「存为错题闪卡」，把你刚才最容易卡壳的那半句话做成闪卡，明天花 10 秒再验证一遍！\n\n> 💡 在「设置」填入你的 Gemini 或 OpenAI 兼容 API Key 后，家教会逐字精批你的任意专业解答。`;
-  }
-
-  return `## 苏格拉底引导反馈\n\n你提到的「${p.slice(0, 36)}${p.length > 36 ? '…' : ''}」是一个非常好的切入点！顺着这个思路，我先不直接给标准结论，请你顺手想两个小问题：\n\n1. **核心机制**：如果把当前问题里的关键约束条件拿掉（例如去掉 $\\frac{1}{\\sqrt{d_k}}$，或不做间隔复习），系统最先崩塌的环节是什么？\n2. **迁移验证**：你能举一个自己最近学习里遇到的真实场景，套用这个原理吗？\n\n把你的想法发给我，我们一起把最后一层窗户纸捅破！`;
-}
-
-

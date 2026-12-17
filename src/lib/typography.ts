@@ -1,4 +1,4 @@
-import type { FontPresetId, FontScale, TypographySettings } from '../types';
+import type { FontPresetId, FontScale, ThemeMode, TypographySettings } from '../types';
 
 export interface FontPresetMeta {
   id: FontPresetId;
@@ -55,11 +55,18 @@ export const FONT_SCALES: Array<{ id: FontScale; label: string; sizePx: string }
   { id: 'xlarge', label: '大字', sizePx: '19.5px' },
 ];
 
+export const THEME_MODES: Array<{ id: ThemeMode; label: string }> = [
+  { id: 'light', label: '浅色' },
+  { id: 'dark', label: '深色' },
+  { id: 'system', label: '跟随系统' },
+];
+
 const TYPOGRAPHY_KEY = 'folio.typography.v1';
 
 export const DEFAULT_TYPOGRAPHY: TypographySettings = {
   fontPreset: 'wenkai',
   fontScale: 'normal',
+  themeMode: 'system',
 };
 
 export function loadTypographySettings(): TypographySettings {
@@ -73,7 +80,10 @@ export function loadTypographySettings(): TypographySettings {
     const validScale = FONT_SCALES.some((s) => s.id === parsed.fontScale)
       ? (parsed.fontScale as FontScale)
       : DEFAULT_TYPOGRAPHY.fontScale;
-    return { fontPreset: validPreset, fontScale: validScale };
+    const validTheme = THEME_MODES.some((t) => t.id === parsed.themeMode)
+      ? (parsed.themeMode as ThemeMode)
+      : DEFAULT_TYPOGRAPHY.themeMode;
+    return { fontPreset: validPreset, fontScale: validScale, themeMode: validTheme };
   } catch {
     return { ...DEFAULT_TYPOGRAPHY };
   }
@@ -83,13 +93,28 @@ export function saveTypographySettings(settings: TypographySettings): void {
   localStorage.setItem(TYPOGRAPHY_KEY, JSON.stringify(settings));
 }
 
+export function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
+  if (mode === 'light' || mode === 'dark') return mode;
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return 'light';
+}
+
 export function applyTypography(settings: TypographySettings): void {
   const preset = FONT_PRESETS.find((p) => p.id === settings.fontPreset) || FONT_PRESETS[0];
   const scale = FONT_SCALES.find((s) => s.id === settings.fontScale) || FONT_SCALES[0];
+  const resolvedTheme = resolveTheme(settings.themeMode);
 
   const root = document.documentElement;
   root.style.setProperty('--font-display', preset.displayFont);
   root.style.setProperty('--font-serif', preset.readingFont);
   root.style.setProperty('--display-weight', String(preset.displayWeight));
   root.style.setProperty('--reading-size', scale.sizePx);
+  root.setAttribute('data-theme', resolvedTheme);
+
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', resolvedTheme === 'dark' ? '#121214' : '#F5F4F0');
+  }
 }

@@ -136,8 +136,8 @@ export function ItemDetail({
           >
             <Star
               size={16}
-              fill={item.starred ? '#18181B' : 'none'}
-              color={item.starred ? '#18181B' : 'currentColor'}
+              fill={item.starred ? 'var(--ink-primary)' : 'none'}
+              color={item.starred ? 'var(--ink-primary)' : 'currentColor'}
             />
           </button>
           <button

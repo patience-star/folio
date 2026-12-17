@@ -1,4 +1,4 @@
-const CACHE_NAME = 'folio-cache-v1';
+const CACHE_NAME = 'folio-cache-v15';
 const CORE_ASSETS = [
   './',
   './index.html',

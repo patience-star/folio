@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { Check, Type } from 'lucide-react';
-import type { FontPresetId, FontScale, TypographySettings } from '../types';
-import { FONT_PRESETS, FONT_SCALES } from '../lib/typography';
+import { Check, Monitor, Moon, Sun, Type } from 'lucide-react';
+import type { FontPresetId, FontScale, ThemeMode, TypographySettings } from '../types';
+import { FONT_PRESETS, FONT_SCALES, THEME_MODES } from '../lib/typography';
 
 interface FontPopoverProps {
   typography: TypographySettings;
@@ -37,13 +37,40 @@ export function FontPopover({ typography, onChange, onClose }: FontPopoverProps)
     onChange({ ...typography, fontScale });
   };
 
+  const setTheme = (themeMode: ThemeMode) => {
+    onChange({ ...typography, themeMode });
+  };
+
+  const themeIcon = (id: ThemeMode) => {
+    if (id === 'light') return <Sun size={13} />;
+    if (id === 'dark') return <Moon size={13} />;
+    return <Monitor size={13} />;
+  };
+
   return (
     <div
       ref={ref}
       className="font-popover"
       role="dialog"
-      aria-label="字体与排版偏好"
+      aria-label="外观主题与字体设置"
     >
+      {/* Light / Dark / System Theme Switcher */}
+      <div className="theme-segmented" role="radiogroup" aria-label="外观主题">
+        {THEME_MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            role="radio"
+            aria-checked={typography.themeMode === m.id}
+            className={`theme-seg-btn ${typography.themeMode === m.id ? 'active' : ''}`}
+            onClick={() => setTheme(m.id)}
+          >
+            {themeIcon(m.id)}
+            <span>{m.label}</span>
+          </button>
+        ))}
+      </div>
+
       <div className="font-popover-head">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600 }}>
           <Type size={14} />

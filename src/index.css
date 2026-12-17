@@ -2540,4 +2540,161 @@ button {
   flex-shrink: 0;
 }
 
+/* ============================================================================
+ * v1.5 Theme Switcher & Multi-Device Sync Controls
+ * ========================================================================== */
+
+.theme-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.theme-seg-btn {
+  min-height: 34px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+
+.theme-seg-btn:hover {
+  color: var(--ink-primary);
+}
+
+.theme-seg-btn.active {
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+
+.sync-guide {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 10px 13px;
+  line-height: 1.65;
+}
+
+.sync-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-primary);
+  user-select: none;
+}
+
+.sync-guide ol {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.toggle-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13.5px;
+  color: var(--ink-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-row input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+}
+
+.two-col-fields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 560px) {
+  .two-col-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* ============================================================================
+ * v1.5 Obsidian Dark Mode — Warm Architectural Charcoal & Ivory Ink
+ * ========================================================================== */
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-canvas: #121214;
+  --bg-surface: #1c1c20;
+  --bg-paper: #16161a;
+  --bg-subtle: #25252b;
+  --bg-hover: #2f2f37;
+  --bg-glass: rgba(18, 18, 20, 0.86);
+
+  --ink-primary: #f2f1ed;
+  --ink-body: #dad9d4;
+  --ink-secondary: #a4a4ad;
+  --ink-muted: #84848e;
+  --ink-inverse: #141417;
+
+  --border-hairline: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.17);
+
+  --accent: #f2f1ed;
+  --accent-hover: #ffffff;
+
+  --status-ok: #4ade80;
+  --status-ok-bg: rgba(34, 197, 94, 0.14);
+  --status-warn: #fbbf24;
+  --status-warn-bg: rgba(245, 158, 11, 0.14);
+  --status-danger: #f87171;
+  --status-danger-bg: rgba(239, 68, 68, 0.15);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 18px 44px rgba(0, 0, 0, 0.65);
+}
+
+html[data-theme='dark'] .item-card {
+  background: rgba(28, 28, 32, 0.72);
+}
+
+html[data-theme='dark'] .item-card:hover,
+html[data-theme='dark'] .item-card.selected {
+  background: var(--bg-surface);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+html[data-theme='dark'] .detail-topbar {
+  background: rgba(22, 22, 26, 0.9);
+}
+
+html[data-theme='dark'] .rating-btn.is-good .rating-interval {
+  color: rgba(20, 20, 23, 0.7);
+}
+
+html[data-theme='dark'] .ask-ai-count {
+  background: rgba(20, 20, 23, 0.16);
+}
+
+html[data-theme='dark'] .modal-backdrop,
+html[data-theme='dark'] .qa-backdrop {
+  background: rgba(0, 0, 0, 0.62);
+}
+
+
 
