@@ -213,68 +213,114 @@ export function CoachView({
             </div>
           )}
 
-          {/* 3 One-Tap Coach Workflows */}
-          <div className="coach-actions-grid">
-            <button
-              type="button"
-              className="coach-action-card"
-              disabled={busy}
-              onClick={() =>
-                void triggerPrompt(
-                  '请诊断我当前的知识库与闪卡进度，为我制定一份 25 分钟的今日学习与复习计划。',
-                  'socratic'
-                )
-              }
-            >
-              <CalendarCheck size={16} />
-              <div>
-                <div className="coach-action-title">规划今日学习</div>
-                <div className="coach-action-sub">结合待整理与到期闪卡排期</div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="coach-action-card"
-              disabled={busy}
-              onClick={() =>
-                void triggerPrompt(
-                  '请帮我跨资料串联选中学习资料之间的底层联系，提炼一个统一的心智模型。',
-                  'socratic'
-                )
-              }
-            >
-              <Network size={16} />
-              <div>
-                <div className="coach-action-title">串联跨资料知识</div>
-                <div className="coach-action-sub">打通不同笔记间的底层关联</div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="coach-action-card"
-              disabled={busy}
-              onClick={() =>
-                void triggerPrompt(
-                  mode === 'feynman'
-                    ? '请挑一个我最容易混淆的核心概念，让我用费曼大白话讲给你听并帮我纠偏。'
-                    : '请结合我的资料出一道有深度的综合思考或公式推导题，考考我是否真懂了。',
-                  mode === 'feynman' ? 'feynman' : 'exam'
-                )
-              }
-            >
-              <Compass size={16} />
-              <div>
-                <div className="coach-action-title">
-                  {mode === 'feynman' ? '开始费曼口头抽查' : '发起综合追问测验'}
+          {/* 3 One-Tap Coach Workflows — Full cards before chat starts, compact strip during conversation */}
+          {messages.length === 0 ? (
+            <div className="coach-actions-grid">
+              <button
+                type="button"
+                className="coach-action-card"
+                disabled={busy}
+                onClick={() =>
+                  void triggerPrompt(
+                    '请诊断我当前的知识库与闪卡进度，为我制定一份 25 分钟的今日学习与复习计划。',
+                    'socratic'
+                  )
+                }
+              >
+                <CalendarCheck size={16} />
+                <div>
+                  <div className="coach-action-title">规划今日学习</div>
+                  <div className="coach-action-sub">结合待整理与到期闪卡排期</div>
                 </div>
-                <div className="coach-action-sub">
-                  {mode === 'feynman' ? '你来讲、家教点评漏洞并打分' : '做完由家教批改并存错题卡'}
+              </button>
+
+              <button
+                type="button"
+                className="coach-action-card"
+                disabled={busy}
+                onClick={() =>
+                  void triggerPrompt(
+                    '请帮我跨资料串联选中学习资料之间的底层联系，提炼一个统一的心智模型。',
+                    'socratic'
+                  )
+                }
+              >
+                <Network size={16} />
+                <div>
+                  <div className="coach-action-title">串联跨资料知识</div>
+                  <div className="coach-action-sub">打通不同笔记间的底层关联</div>
                 </div>
-              </div>
-            </button>
-          </div>
+              </button>
+
+              <button
+                type="button"
+                className="coach-action-card"
+                disabled={busy}
+                onClick={() =>
+                  void triggerPrompt(
+                    mode === 'feynman'
+                      ? '请挑一个我最容易混淆的核心概念，让我用费曼大白话讲给你听并帮我纠偏。'
+                      : '请结合我的资料出一道有深度的综合思考或公式推导题，考考我是否真懂了。',
+                    mode === 'feynman' ? 'feynman' : 'exam'
+                  )
+                }
+              >
+                <Compass size={16} />
+                <div>
+                  <div className="coach-action-title">
+                    {mode === 'feynman' ? '开始费曼口头抽查' : '发起综合追问测验'}
+                  </div>
+                  <div className="coach-action-sub">
+                    {mode === 'feynman' ? '你来讲、家教点评漏洞并打分' : '做完由家教批改并存错题卡'}
+                  </div>
+                </div>
+              </button>
+            </div>
+          ) : (
+            <div className="qa-quick-bar">
+              <button
+                type="button"
+                className="qa-mini-pill"
+                disabled={busy}
+                onClick={() =>
+                  void triggerPrompt(
+                    '请诊断我当前的知识库与闪卡进度，为我制定一份 25 分钟的今日学习与复习计划。',
+                    'socratic'
+                  )
+                }
+              >
+                规划今日学习
+              </button>
+              <button
+                type="button"
+                className="qa-mini-pill"
+                disabled={busy}
+                onClick={() =>
+                  void triggerPrompt(
+                    '请帮我跨资料串联选中学习资料之间的底层联系，提炼一个统一的心智模型。',
+                    'socratic'
+                  )
+                }
+              >
+                串联跨资料知识
+              </button>
+              <button
+                type="button"
+                className="qa-mini-pill"
+                disabled={busy}
+                onClick={() =>
+                  void triggerPrompt(
+                    mode === 'feynman'
+                      ? '请挑一个我最容易混淆的核心概念，让我用费曼大白话讲给你听并帮我纠偏。'
+                      : '请结合我的资料出一道有深度的综合思考或公式推导题，考考我是否真懂了。',
+                    mode === 'feynman' ? 'feynman' : 'exam'
+                  )
+                }
+              >
+                {mode === 'feynman' ? '费曼口头抽查' : '综合追问测验'}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Tutoring Conversation Stream */}
