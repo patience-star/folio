@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -8,6 +8,8 @@ import {
   Layers,
   Loader2,
   MessageCircleQuestion,
+  Mic,
+  Paperclip,
   RotateCcw,
   Sparkles,
   Star,
@@ -15,7 +17,8 @@ import {
 } from 'lucide-react';
 import type { AITemplate, Flashcard, StudyItem, StudyOutput } from '../types';
 import { InlineRichText, MarkdownView } from './MarkdownView';
-import { exportItemToMarkdown } from '../lib/db';
+import { exportItemToMarkdown, getMediaBlobsForItem } from '../lib/db';
+import { formatFileSize } from '../lib/media';
 
 interface ItemDetailProps {
   item: StudyItem;
@@ -25,13 +28,23 @@ interface ItemDetailProps {
   qaCount: number;
   organizingTemplateId: string | null;
   aiError: string | null;
+  isBridgeMode: boolean;
   onBack: () => void;
   onToggleStar: (item: StudyItem) => void;
   onDelete: (itemId: string) => void;
   onRunTemplate: (item: StudyItem, template: AITemplate) => Promise<void>;
+  onOpenBridge: (item: StudyItem, template: AITemplate) => void;
   onToggleChecklist: (output: StudyOutput, entryId: string) => void;
   onJumpToReview: () => void;
   onOpenQA: () => void;
+}
+
+interface LoadedMediaEntry {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
 }
 
 export function ItemDetail({
@@ -42,10 +55,12 @@ export function ItemDetail({
   qaCount,
   organizingTemplateId,
   aiError,
+  isBridgeMode,
   onBack,
   onToggleStar,
   onDelete,
   onRunTemplate,
+  onOpenBridge,
   onToggleChecklist,
   onJumpToReview,
   onOpenQA,
@@ -55,6 +70,82 @@ export function ItemDetail({
   );
   const [tabPref, setTabPref] = useState<{ itemId: string; outputCount: number; tab: string } | null>(
     null
+  );
+  const [loadedMedia, setLoadedMedia] = useState<{
+    itemId: string;
+    entries: LoadedMediaEntry[];
+  }>({ itemId: '', entries: [] });
+
+  useEffect(() => {
+    let active = true;
+    const createdUrls: string[] = [];
+
+    getMediaBlobsForItem(item.id)
+      .then((records) => {
+        if (!active) return;
+        const entries: LoadedMediaEntry[] = records.map((rec) => {
+          const url = URL.createObjectURL(rec.blob);
+          createdUrls.push(url);
+          return {
+            id: rec.id,
+            name: rec.name,
+            mimeType: rec.mimeType,
+            sizeBytes: rec.sizeBytes,
+            url,
+          };
+        });
+        setLoadedMedia({ itemId: item.id, entries });
+      })
+      .catch(() => {
+        if (active) setLoadedMedia({ itemId: item.id, entries: [] });
+      });
+
+    return () => {
+      active = false;
+      for (const u of createdUrls) {
+        URL.revokeObjectURL(u);
+      }
+    };
+  }, [item.id]);
+
+  const itemMediaBlobs = useMemo(
+    () => (loadedMedia.itemId === item.id ? loadedMedia.entries : []),
+    [loadedMedia, item.id]
+  );
+
+  const imageAttachments = useMemo(() => {
+    const fromAttachments = (item.attachments || []).filter(
+      (a) => a.mimeType.startsWith('image/') && a.previewDataUrl
+    );
+    if (fromAttachments.length > 0) {
+      return fromAttachments.map((a) => ({
+        id: a.id,
+        name: a.name,
+        src: a.previewDataUrl!,
+        sizeBytes: a.sizeBytes,
+      }));
+    }
+    if (item.sourceType === 'image' && item.mediaDataUrl) {
+      return [
+        {
+          id: 'legacy-img',
+          name: item.mediaFileName || item.title,
+          src: item.mediaDataUrl,
+          sizeBytes: 0,
+        },
+      ];
+    }
+    return [];
+  }, [item]);
+
+  const audioEntries = useMemo(
+    () => itemMediaBlobs.filter((m) => m.mimeType.startsWith('audio/')),
+    [itemMediaBlobs]
+  );
+
+  const docEntries = useMemo(
+    () => itemMediaBlobs.filter((m) => !m.mimeType.startsWith('audio/') && !m.mimeType.startsWith('image/')),
+    [itemMediaBlobs]
   );
 
   const defaultTab = outputs.length > 0 ? outputs[0].id : 'source';
@@ -208,29 +299,47 @@ export function ItemDetail({
                 <span>AI 模板整理</span>
               </span>
               {selectedTemplate && (
-                <button
-                  type="button"
-                  className="ai-run-pill"
-                  disabled={isBusy}
-                  onClick={() => onRunTemplate(item, selectedTemplate)}
-                >
-                  {isBusy ? (
-                    <>
-                      <Loader2 size={13} className="spin" />
-                      <span>整理中…</span>
-                    </>
-                  ) : generatedByTemplate.has(selectedTemplate.id) ? (
-                    <>
-                      <RotateCcw size={12} />
-                      <span>重新生成「{selectedTemplate.shortName}」</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={12} />
-                      <span>生成「{selectedTemplate.shortName}」</span>
-                    </>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {!isBridgeMode && (
+                    <button
+                      type="button"
+                      className="tpl-chip"
+                      disabled={isBusy}
+                      title="不用 API Key，复制到自己的免费 DeepSeek / 豆包 / ChatGPT / Gemini 整理"
+                      onClick={() => onOpenBridge(item, selectedTemplate)}
+                    >
+                      <span>网页桥接</span>
+                    </button>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    className="ai-run-pill"
+                    disabled={isBusy}
+                    onClick={() => onRunTemplate(item, selectedTemplate)}
+                  >
+                    {isBusy ? (
+                      <>
+                        <Loader2 size={13} className="spin" />
+                        <span>整理中…</span>
+                      </>
+                    ) : isBridgeMode ? (
+                      <>
+                        <Sparkles size={12} />
+                        <span>用免费网页 AI 整理「{selectedTemplate.shortName}」</span>
+                      </>
+                    ) : generatedByTemplate.has(selectedTemplate.id) ? (
+                      <>
+                        <RotateCcw size={12} />
+                        <span>重新生成「{selectedTemplate.shortName}」</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={12} />
+                        <span>生成「{selectedTemplate.shortName}」</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
             </div>
 
@@ -297,25 +406,86 @@ export function ItemDetail({
           {/* Active Tab Content */}
           {activeTab === 'source' || !activeOutput ? (
             <div className="output-panel">
-              {item.sourceType === 'image' && item.mediaDataUrl && (
+              {imageAttachments.length === 1 && (
                 <img
-                  src={item.mediaDataUrl}
-                  alt={item.title}
+                  src={imageAttachments[0].src}
+                  alt={imageAttachments[0].name || item.title}
                   className="source-image-preview"
                 />
               )}
-              {item.sourceType === 'pdf' && item.mediaFileName && (
-                <div className="notice-banner">
-                  <FileText size={15} />
-                  <span>PDF 附件：{item.mediaFileName}</span>
+
+              {imageAttachments.length > 1 && (
+                <div className="detail-gallery" aria-label={`共 ${imageAttachments.length} 张图片附件`}>
+                  {imageAttachments.map((img, idx) => (
+                    <figure key={img.id} className="detail-gallery-item">
+                      <img src={img.src} alt={img.name || `图 ${idx + 1}`} />
+                      <figcaption>
+                        图 {idx + 1} · {img.name}
+                      </figcaption>
+                    </figure>
+                  ))}
                 </div>
               )}
+
+              {audioEntries.map((aud) => (
+                <div key={aud.id} className="attachment-file-bar is-audio">
+                  <div className="attachment-file-row">
+                    <div className="attachment-file-meta">
+                      <Mic size={15} />
+                      <span className="attachment-file-name">{aud.name}</span>
+                      <span className="attachment-file-size">{formatFileSize(aud.sizeBytes)}</span>
+                    </div>
+                    <a
+                      href={aud.url}
+                      download={aud.name}
+                      className="secondary-btn"
+                      style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
+                    >
+                      <Download size={13} />
+                      <span>下载录音</span>
+                    </a>
+                  </div>
+                  <audio controls src={aud.url} style={{ width: '100%' }} />
+                </div>
+              ))}
+
+              {docEntries.map((doc) => (
+                <div key={doc.id} className="attachment-file-bar">
+                  <div className="attachment-file-meta">
+                    <Paperclip size={15} />
+                    <span className="attachment-file-name">{doc.name}</span>
+                    <span className="attachment-file-size">{formatFileSize(doc.sizeBytes)}</span>
+                  </div>
+                  <a
+                    href={doc.url}
+                    download={doc.name}
+                    className="secondary-btn"
+                    style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
+                  >
+                    <Download size={13} />
+                    <span>下载原件</span>
+                  </a>
+                </div>
+              ))}
+
+              {docEntries.length === 0 &&
+                audioEntries.length === 0 &&
+                (item.sourceType === 'pdf' || item.sourceType === 'document' || item.sourceType === 'audio') &&
+                item.mediaFileName && (
+                  <div className="notice-banner">
+                    <FileText size={15} />
+                    <span>
+                      附件：{item.mediaFileName}（已提取正文供多端同步，原件仅保存在上传设备本地大附件库）
+                    </span>
+                  </div>
+                )}
+
               <div className="raw-text-box">
                 {item.rawContent ? (
                   <MarkdownView content={item.rawContent} />
                 ) : (
                   <p className="latex-p">
-                    （该资料为图片或 PDF 附件，可直接点击上方 AI 模板进行识别与整理）
+                    （该资料为图片、文档或音频附件，可直接点击上方 AI 模板进行识别与整理）
                   </p>
                 )}
               </div>

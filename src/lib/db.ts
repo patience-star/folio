@@ -4,6 +4,7 @@ import type {
   AITemplate,
   CoachMessage,
   Flashcard,
+  MediaBlobRecord,
   QAMessage,
   StudyItem,
   StudyOutput,
@@ -20,6 +21,7 @@ class FolioDatabase extends Dexie {
   qaMessages!: Table<QAMessage, string>;
   coachMessages!: Table<CoachMessage, string>;
   tombstones!: Table<SyncTombstone, string>;
+  mediaBlobs!: Table<MediaBlobRecord, string>;
 
   constructor() {
     super('FolioDB');
@@ -53,6 +55,16 @@ class FolioDatabase extends Dexie {
       coachMessages: 'id, createdAt',
       tombstones: 'id, table, deletedAt',
     });
+    this.version(5).stores({
+      items: 'id, status, sourceType, starred, createdAt, updatedAt, *tags',
+      outputs: 'id, itemId, templateId, format, createdAt',
+      flashcards: 'id, itemId, nextReviewAt, createdAt',
+      templates: 'id, isBuiltIn, createdAt',
+      qaMessages: 'id, itemId, createdAt',
+      coachMessages: 'id, createdAt',
+      tombstones: 'id, table, deletedAt',
+      mediaBlobs: 'id, itemId, createdAt',
+    });
   }
 }
 
@@ -63,12 +75,12 @@ const SYNC_SETTINGS_KEY = 'folio.sync.settings.v15';
 const DEMO_CLEANUP_KEY = 'folio.demo.cleaned.v15';
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
-  provider: 'demo',
+  provider: 'bridge',
   geminiApiKey: '',
   geminiModel: 'gemini-4-hydrogen',
-  openaiBaseUrl: 'https://api.openai.com/v1',
+  openaiBaseUrl: 'https://models.github.ai/inference',
   openaiApiKey: '',
-  openaiModel: 'gpt-4o-mini',
+  openaiModel: 'openai/gpt-4o-mini',
   autoTag: true,
 };
 
@@ -112,13 +124,11 @@ export function saveSyncSettings(settings: SyncSettings): void {
 }
 
 export async function initializeDatabase(): Promise<void> {
-  // Always ensure the 5 built-in AI templates exist
   const existingTemplates = await db.templates.count();
   if (existingTemplates === 0) {
     await db.templates.bulkPut(DEFAULT_TEMPLATES);
   }
 
-  // One-time cleanup of legacy v0.1 demo-* seed entries without touching real user data
   if (!localStorage.getItem(DEMO_CLEANUP_KEY)) {
     await db.transaction(
       'rw',
@@ -143,11 +153,20 @@ export async function initializeDatabase(): Promise<void> {
   }
 }
 
+export async function saveMediaBlobs(records: MediaBlobRecord[]): Promise<void> {
+  if (!records.length) return;
+  await db.mediaBlobs.bulkPut(records);
+}
+
+export async function getMediaBlobsForItem(itemId: string): Promise<MediaBlobRecord[]> {
+  return db.mediaBlobs.where('itemId').equals(itemId).toArray();
+}
+
 export async function deleteItemCascade(itemId: string): Promise<void> {
   const now = Date.now();
   await db.transaction(
     'rw',
-    [db.items, db.outputs, db.flashcards, db.qaMessages, db.tombstones],
+    [db.items, db.outputs, db.flashcards, db.qaMessages, db.mediaBlobs, db.tombstones],
     async () => {
       const outKeys = await db.outputs.where('itemId').equals(itemId).primaryKeys();
       const cardKeys = await db.flashcards.where('itemId').equals(itemId).primaryKeys();
@@ -157,6 +176,7 @@ export async function deleteItemCascade(itemId: string): Promise<void> {
       await db.outputs.where('itemId').equals(itemId).delete();
       await db.flashcards.where('itemId').equals(itemId).delete();
       await db.qaMessages.where('itemId').equals(itemId).delete();
+      await db.mediaBlobs.where('itemId').equals(itemId).delete();
 
       const graves: SyncTombstone[] = [
         { id: itemId, table: 'items', deletedAt: now },
@@ -227,10 +247,22 @@ export async function getFullVaultPayload(): Promise<FolioBackupPayload> {
       db.tombstones.toArray(),
     ]);
 
+  // Keep cloud sync JSON sleek: strip oversized inline base64 (> 600KB) while keeping all text, notes, and compressed thumbnails
+  const syncFriendlyItems = items.map((item) => {
+    const cleanMedia =
+      item.mediaDataUrl && item.mediaDataUrl.length > 600_000 ? undefined : item.mediaDataUrl;
+    const cleanAttachments = item.attachments?.map((att) => ({
+      ...att,
+      previewDataUrl:
+        att.previewDataUrl && att.previewDataUrl.length > 450_000 ? undefined : att.previewDataUrl,
+    }));
+    return { ...item, mediaDataUrl: cleanMedia, attachments: cleanAttachments };
+  });
+
   return {
     version: 4,
     exportedAt: new Date().toISOString(),
-    items,
+    items: syncFriendlyItems,
     outputs,
     flashcards,
     templates,

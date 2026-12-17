@@ -1,4 +1,4 @@
-export type SourceType = 'text' | 'url' | 'image' | 'pdf';
+export type SourceType = 'text' | 'url' | 'image' | 'pdf' | 'document' | 'audio';
 
 export type ItemStatus = 'inbox' | 'organized';
 
@@ -18,16 +18,39 @@ export interface TermEntry {
   example?: string;
 }
 
+export interface MediaAttachmentMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  /** Inline preview data URL for small compressed images (<= 400KB) */
+  previewDataUrl?: string;
+  /** True when the raw binary Blob is stored in IndexedDB mediaBlobs table */
+  storedInBlobStore?: boolean;
+}
+
+export interface MediaBlobRecord {
+  id: string;
+  itemId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  blob: Blob;
+  createdAt: number;
+}
+
 export interface StudyItem {
   id: string;
   title: string;
   sourceType: SourceType;
   sourceUrl?: string;
   rawContent: string;
-  /** Data URL for compressed image preview or PDF metadata preview */
+  /** Legacy/primary data URL for compressed image preview */
   mediaDataUrl?: string;
   mediaMimeType?: string;
   mediaFileName?: string;
+  /** v1.6: Multiple images, large PDFs, DOCX/PPTX/EPUB, or audio attachments */
+  attachments?: MediaAttachmentMeta[];
   tags: string[];
   status: ItemStatus;
   starred: boolean;
@@ -81,7 +104,7 @@ export interface AITemplate {
   createdAt: number;
 }
 
-export type AIProvider = 'demo' | 'gemini' | 'openai';
+export type AIProvider = 'demo' | 'bridge' | 'gemini' | 'openai';
 
 export interface AISettings {
   provider: AIProvider;
@@ -147,4 +170,11 @@ export interface SyncTombstone {
   id: string;
   table: 'items' | 'outputs' | 'flashcards' | 'templates' | 'qaMessages' | 'coachMessages';
   deletedAt: number;
+}
+
+export interface IncomingSharePayload {
+  title?: string;
+  text?: string;
+  url?: string;
+  files?: File[];
 }

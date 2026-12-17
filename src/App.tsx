@@ -8,6 +8,7 @@ import {
   Inbox,
   Layers,
   Loader2,
+  Mic,
   Plus,
   Search,
   Settings,
@@ -22,7 +23,9 @@ import type {
   CoachMessage,
   CoachMode,
   Flashcard,
+  IncomingSharePayload,
   MainTab,
+  MediaBlobRecord,
   QAMessage,
   ReviewRating,
   SourceType,
@@ -41,10 +44,16 @@ import {
   loadAISettings,
   loadSyncSettings,
   saveAISettings,
+  saveMediaBlobs,
   saveSyncSettings,
   uid,
 } from './lib/db';
-import { askItemQuestion, organizeWithAI, runAICoach } from './lib/ai';
+import {
+  askItemQuestion,
+  organizeWithAI,
+  runAICoach,
+  type AIOrganizeResult,
+} from './lib/ai';
 import { calculateSM2 } from './lib/sm2';
 import { runCloudSync } from './lib/sync';
 import {
@@ -54,6 +63,7 @@ import {
   saveTypographySettings,
 } from './lib/typography';
 import { BrandIcon } from './components/BrandIcon';
+import { BridgeModal } from './components/BridgeModal';
 import { CaptureModal } from './components/CaptureModal';
 import { ItemDetail } from './components/ItemDetail';
 import { ReviewView } from './components/ReviewView';
@@ -69,6 +79,8 @@ const SOURCE_META: Record<SourceType, { label: string; Icon: typeof Type }> = {
   url: { label: '链接', Icon: Globe },
   image: { label: '图片', Icon: Camera },
   pdf: { label: 'PDF', Icon: FileText },
+  document: { label: '文档', Icon: FileText },
+  audio: { label: '音频', Icon: Mic },
 };
 
 export function App() {
@@ -87,6 +99,11 @@ export function App() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [incomingShare, setIncomingShare] = useState<IncomingSharePayload | null>(null);
+  const [bridgeTarget, setBridgeTarget] = useState<{
+    item: StudyItem;
+    template: AITemplate;
+  } | null>(null);
   const [fontMenuOpen, setFontMenuOpen] = useState(false);
   const [qaOpen, setQaOpen] = useState(false);
 
@@ -207,6 +224,96 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Receive forwarded content from Android Web Share Target (Cache Storage) or iOS Shortcuts / deep link
+  useEffect(() => {
+    if (!ready) return;
+    const params = new URLSearchParams(window.location.search);
+    const hasSharedInbox = params.get('shared_inbox') === '1';
+    const hasCaptureLink =
+      params.get('capture') === '1' ||
+      params.has('url') ||
+      params.has('text') ||
+      params.has('title');
+
+    if (!hasSharedInbox && !hasCaptureLink) return;
+
+    let cancelled = false;
+
+    const cleanUrl = () => {
+      window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+    };
+
+    if (hasSharedInbox && 'caches' in window) {
+      (async () => {
+        try {
+          const cache = await caches.open('folio-share-inbox');
+          const metaResp = await cache.match('./__shared_meta.json');
+          if (!metaResp) {
+            cleanUrl();
+            return;
+          }
+          const meta = (await metaResp.json()) as {
+            title?: string;
+            text?: string;
+            url?: string;
+            fileCount?: number;
+          };
+          const sharedFiles: File[] = [];
+          const count = meta.fileCount || 0;
+          for (let i = 0; i < count; i++) {
+            const key = `./__shared_file_${i}`;
+            const fResp = await cache.match(key);
+            if (fResp) {
+              const blob = await fResp.blob();
+              const rawName = fResp.headers.get('X-File-Name');
+              const decodedName = rawName ? decodeURIComponent(rawName) : `转发文件-${i + 1}`;
+              sharedFiles.push(
+                new File([blob], decodedName, {
+                  type: blob.type || 'application/octet-stream',
+                })
+              );
+              await cache.delete(key);
+            }
+          }
+          await cache.delete('./__shared_meta.json');
+          cleanUrl();
+
+          if (!cancelled) {
+            setIncomingShare({
+              title: meta.title || undefined,
+              text: meta.text || undefined,
+              url: meta.url || undefined,
+              files: sharedFiles.length ? sharedFiles : undefined,
+            });
+            setCaptureOpen(true);
+          }
+        } catch {
+          cleanUrl();
+        }
+      })();
+    } else if (hasCaptureLink) {
+      const titleParam = params.get('title')?.trim() || undefined;
+      const textParam = params.get('text')?.trim() || undefined;
+      const urlParam = params.get('url')?.trim() || undefined;
+      cleanUrl();
+      if (titleParam || textParam || urlParam) {
+        Promise.resolve().then(() => {
+          if (cancelled) return;
+          setIncomingShare({
+            title: titleParam,
+            text: textParam,
+            url: urlParam,
+          });
+          setCaptureOpen(true);
+        });
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ready]);
+
   const dueCount = useMemo(() => {
     return flashcards.filter((c) => c.nextReviewAt <= nowMs).length;
   }, [flashcards, nowMs]);
@@ -260,73 +367,84 @@ export function App() {
     [qaMessages, selectedItem]
   );
 
+  const persistOrganizeResult = useCallback(
+    async (item: StudyItem, template: AITemplate, result: AIOrganizeResult) => {
+      const now = Date.now();
+
+      const existingOutput = await db.outputs
+        .where('itemId')
+        .equals(item.id)
+        .filter((o) => o.templateId === template.id)
+        .first();
+
+      const outputRecord: StudyOutput = {
+        id: existingOutput?.id || uid('out'),
+        itemId: item.id,
+        templateId: template.id,
+        templateName: template.name,
+        format: template.format,
+        markdown: result.markdown,
+        checklist: result.checklist,
+        terms: result.terms,
+        cardCount: result.flashcards?.length,
+        summary: result.summary,
+        createdAt: existingOutput?.createdAt || now,
+        updatedAt: now,
+      };
+
+      await db.transaction('rw', db.items, db.outputs, db.flashcards, async () => {
+        await db.outputs.put(outputRecord);
+
+        const mergedTags = Array.from(
+          new Set([
+            ...item.tags.filter((t) => t !== '待整理'),
+            ...(settings.autoTag ? result.tags : []),
+          ])
+        ).slice(0, 5);
+
+        await db.items.update(item.id, {
+          status: 'organized',
+          tags: mergedTags.length ? mergedTags : item.tags,
+          updatedAt: now,
+        });
+
+        if (template.format === 'flashcards' && result.flashcards?.length) {
+          await db.flashcards.where('itemId').equals(item.id).delete();
+          const newCards: Flashcard[] = result.flashcards.map((draft, i) => ({
+            id: uid('card'),
+            itemId: item.id,
+            itemTitle: item.title,
+            front: draft.front,
+            back: draft.back,
+            hint: draft.hint,
+            easeFactor: 2.5,
+            interval: 0,
+            repetitions: 0,
+            nextReviewAt: now - (result.flashcards!.length - i) * 1000,
+            createdAt: now,
+          }));
+          await db.flashcards.bulkPut(newCards);
+        }
+      });
+
+      await refreshAll();
+      scheduleAutoSync();
+      showToast(`已通过 ${result.usedProvider} 生成「${template.shortName}」`);
+    },
+    [refreshAll, scheduleAutoSync, settings.autoTag, showToast]
+  );
+
   const handleRunTemplate = useCallback(
     async (item: StudyItem, template: AITemplate) => {
       setAiError(null);
+      if (settings.provider === 'bridge') {
+        setBridgeTarget({ item, template });
+        return;
+      }
       setOrganizingTemplateId(template.id);
       try {
         const result = await organizeWithAI(item, template, settings);
-        const now = Date.now();
-
-        const existingOutput = await db.outputs
-          .where('itemId')
-          .equals(item.id)
-          .filter((o) => o.templateId === template.id)
-          .first();
-
-        const outputRecord: StudyOutput = {
-          id: existingOutput?.id || uid('out'),
-          itemId: item.id,
-          templateId: template.id,
-          templateName: template.name,
-          format: template.format,
-          markdown: result.markdown,
-          checklist: result.checklist,
-          terms: result.terms,
-          cardCount: result.flashcards?.length,
-          summary: result.summary,
-          createdAt: existingOutput?.createdAt || now,
-          updatedAt: now,
-        };
-
-        await db.transaction('rw', db.items, db.outputs, db.flashcards, async () => {
-          await db.outputs.put(outputRecord);
-
-          const mergedTags = Array.from(
-            new Set([
-              ...item.tags.filter((t) => t !== '待整理'),
-              ...(settings.autoTag ? result.tags : []),
-            ])
-          ).slice(0, 5);
-
-          await db.items.update(item.id, {
-            status: 'organized',
-            tags: mergedTags.length ? mergedTags : item.tags,
-            updatedAt: now,
-          });
-
-          if (template.format === 'flashcards' && result.flashcards?.length) {
-            await db.flashcards.where('itemId').equals(item.id).delete();
-            const newCards: Flashcard[] = result.flashcards.map((draft, i) => ({
-              id: uid('card'),
-              itemId: item.id,
-              itemTitle: item.title,
-              front: draft.front,
-              back: draft.back,
-              hint: draft.hint,
-              easeFactor: 2.5,
-              interval: 0,
-              repetitions: 0,
-              nextReviewAt: now - (result.flashcards!.length - i) * 1000,
-              createdAt: now,
-            }));
-            await db.flashcards.bulkPut(newCards);
-          }
-        });
-
-        await refreshAll();
-        scheduleAutoSync();
-        showToast(`已通过 ${result.usedProvider} 生成「${template.shortName}」`);
+        await persistOrganizeResult(item, template, result);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'AI 整理失败，请稍后重试';
         setAiError(message);
@@ -334,7 +452,7 @@ export function App() {
         setOrganizingTemplateId(null);
       }
     },
-    [refreshAll, scheduleAutoSync, settings, showToast]
+    [persistOrganizeResult, settings]
   );
 
   const handleAskQuestion = async (question: string) => {
@@ -460,8 +578,15 @@ export function App() {
     showToast('已加入每日间隔复习闪卡');
   };
 
-  const handleSaveNewItem = async (item: StudyItem, immediateTemplateId?: string) => {
+  const handleSaveNewItem = async (
+    item: StudyItem,
+    mediaBlobs: MediaBlobRecord[],
+    immediateTemplateId?: string
+  ) => {
     await db.items.put(item);
+    if (mediaBlobs.length > 0) {
+      await saveMediaBlobs(mediaBlobs);
+    }
     await refreshAll();
     setActiveTab('inbox');
     setSelectedItemId(item.id);
@@ -558,11 +683,13 @@ export function App() {
   };
 
   const providerChipText =
-    settings.provider === 'demo'
-      ? '离线基础'
-      : settings.provider === 'gemini'
-        ? 'Gemini'
-        : 'OpenAI 兼容';
+    settings.provider === 'bridge'
+      ? '免费网页桥接'
+      : settings.provider === 'demo'
+        ? '离线基础'
+        : settings.provider === 'gemini'
+          ? 'Gemini'
+          : '免费/兼容 API';
 
   if (!ready) {
     return (
@@ -839,10 +966,12 @@ export function App() {
                   qaCount={selectedQAMessages.filter((m) => m.role === 'user').length}
                   organizingTemplateId={organizingTemplateId}
                   aiError={aiError}
+                  isBridgeMode={settings.provider === 'bridge'}
                   onBack={() => setMobileDetailOpen(false)}
                   onToggleStar={handleToggleStar}
                   onDelete={handleDeleteItem}
                   onRunTemplate={handleRunTemplate}
+                  onOpenBridge={(it, tpl) => setBridgeTarget({ item: it, template: tpl })}
                   onToggleChecklist={handleToggleChecklist}
                   onJumpToReview={() => setActiveTab('review')}
                   onOpenQA={() => {
@@ -855,7 +984,7 @@ export function App() {
                   <BrandIcon size={48} />
                   <h3>开始你的第一页折页笔记</h3>
                   <p>
-                    支持文字、链接、手机拍照/截图与 PDF。配置 AI 密钥后可一键生成 LaTeX 精华笔记与闪卡，并支持手机与平板多端云同步。
+                    支持文字、链接抓取、多图、PDF / Word / PPT / EPUB / 录音（单文件最高 100 MB）及跨软件系统转发；开箱即可 0 元使用免费网页 AI 桥接或 GitHub Models / Gemini 免费额度。
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 8 }}>
                     <button
@@ -872,7 +1001,7 @@ export function App() {
                       onClick={() => setActiveTab('settings')}
                     >
                       <Cloud size={15} />
-                      <span>配置同步 / AI 密钥</span>
+                      <span>配置免费 AI / 跨端同步</span>
                     </button>
                   </div>
                 </div>
@@ -941,8 +1070,24 @@ export function App() {
       {captureOpen && (
         <CaptureModal
           templates={templates}
-          onClose={() => setCaptureOpen(false)}
+          initialShare={incomingShare}
+          onClose={() => {
+            setCaptureOpen(false);
+            setIncomingShare(null);
+          }}
           onSave={handleSaveNewItem}
+        />
+      )}
+
+      {/* Zero-Cost Web AI Account Bridge Modal */}
+      {bridgeTarget && (
+        <BridgeModal
+          item={bridgeTarget.item}
+          template={bridgeTarget.template}
+          onImportResult={(result) =>
+            persistOrganizeResult(bridgeTarget.item, bridgeTarget.template, result)
+          }
+          onClose={() => setBridgeTarget(null)}
         />
       )}
 

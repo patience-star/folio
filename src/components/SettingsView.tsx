@@ -1,15 +1,19 @@
 import React, { useRef, useState } from 'react';
 import {
   Check,
+  ClipboardCopy,
   Cloud,
   Download,
+  ExternalLink,
   KeyRound,
   Loader2,
   Monitor,
   Moon,
   Plus,
   RefreshCw,
+  Share2,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Trash2,
   Type,
@@ -30,6 +34,7 @@ import {
   importFullBackupJson,
   uid,
 } from '../lib/db';
+import { FREE_API_PRESETS, type FreeAPIPreset } from '../lib/ai';
 import { FONT_PRESETS, FONT_SCALES, THEME_MODES } from '../lib/typography';
 
 interface SettingsViewProps {
@@ -69,13 +74,49 @@ export function SettingsView({
   const [tplFormat, setTplFormat] = useState<OutputFormat>('markdown');
   const [tplPrompt, setTplPrompt] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [copiedShortcut, setCopiedShortcut] = useState(false);
 
   const importInputRef = useRef<HTMLInputElement>(null);
+
+  const shortcutUrlTemplate =
+    'https://patience-star.github.io/folio/?capture=1&title=[标题]&url=[链接]&text=[文本]';
 
   const updateProvider = (provider: AIProvider) => {
     const next = { ...draft, provider };
     setDraft(next);
     onSaveSettings(next);
+  };
+
+  const applyFreePreset = (preset: FreeAPIPreset) => {
+    const next: AISettings =
+      preset.provider === 'gemini'
+        ? {
+            ...draft,
+            provider: 'gemini',
+            geminiModel: preset.model,
+          }
+        : {
+            ...draft,
+            provider: 'openai',
+            openaiBaseUrl: preset.baseUrl || draft.openaiBaseUrl,
+            openaiModel: preset.model,
+          };
+    setDraft(next);
+    onSaveSettings(next);
+    setStatusMsg({
+      type: 'success',
+      text: `已一键填入「${preset.name}」免费配置！填入你的免费密钥并保存即可直连。`,
+    });
+  };
+
+  const handleCopyShortcutUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(shortcutUrlTemplate);
+      setCopiedShortcut(true);
+      window.setTimeout(() => setCopiedShortcut(false), 2200);
+    } catch {
+      setStatusMsg({ type: 'error', text: '请手动复制下方快捷指令 URL 模板。' });
+    }
   };
 
   const updateSyncProvider = (provider: SyncProvider) => {
@@ -420,19 +461,24 @@ export function SettingsView({
           </div>
         </section>
 
-        {/* BYOK AI Provider Config */}
+        {/* Free / BYOK AI Provider Config */}
         <form className="settings-card" onSubmit={handleSaveAi}>
           <h2 className="settings-card-title">
             <KeyRound size={16} />
-            <span>AI 引擎配置（BYOK 自带密钥）</span>
+            <span>0 元接入 AI 引擎（自带账号 / 免费额度）</span>
           </h2>
 
-          <div className="segmented" role="tablist">
+          <p className="settings-desc">
+            浏览器安全机制禁止网页直接读取其他 AI App 的登录 Cookie；为此 Folio 提供两种<strong>完全 0 元</strong>方案：一是直接用你已登录的免费网页 AI 账号<strong>「免费网页桥接」</strong>，二是一键接入支持免费额度的官方 API（如你现有的 GitHub / Google 账号）。
+          </p>
+
+          <div className="segmented is-four" role="tablist" aria-label="AI 引擎模式">
             {(
               [
-                ['demo', '离线基础'],
+                ['bridge', '免费网页桥接'],
+                ['openai', '免费/兼容 API'],
                 ['gemini', 'Gemini 官方'],
-                ['openai', 'OpenAI 兼容'],
+                ['demo', '离线基础'],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -448,17 +494,74 @@ export function SettingsView({
             ))}
           </div>
 
+          {draft.provider === 'bridge' && (
+            <div className="notice-banner success">
+              <Sparkles size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>
+                <strong>当前已启用「免费网页桥接」</strong>：点击任意整理模板时，Folio 会把资料与排版指令一键打包到剪贴板，你可以直接粘给你免费登录的 <strong>DeepSeek / 豆包 / Kimi / ChatGPT / Gemini</strong>，再把回答粘回即可自动生成 LaTeX 笔记、待办清单与 SM-2 闪卡。
+              </span>
+            </div>
+          )}
+
           {draft.provider === 'demo' && (
             <p className="settings-desc">
-              当前处于<strong>离线基础模式</strong>（无需 API Key，仅做本地按句拆解）。切换到 <strong>Gemini 官方</strong> 或 <strong>OpenAI 兼容</strong> 并填入你的密钥后，即可启用完整的多模态看图/读 PDF、LaTeX 公式整理、AI 随手问与 AI 辅导家教。
+              当前处于<strong>离线基础模式</strong>（完全不联网，仅做本地按句拆解）。推荐切回 <strong>免费网页桥接</strong> 或点击下方 <strong>0 元 API 预设</strong> 启用完整 AI 能力。
             </p>
           )}
+
+          {/* One-click Free API Presets */}
+          <div className="field-group">
+            <div className="field-label">一键填入 0 元免费 API 预设（自动直连，免手动粘贴）</div>
+            <div className="free-preset-grid">
+              {FREE_API_PRESETS.map((preset) => {
+                const isSelected =
+                  (preset.provider === 'gemini' &&
+                    draft.provider === 'gemini' &&
+                    draft.geminiModel === preset.model) ||
+                  (preset.provider === 'openai' &&
+                    draft.provider === 'openai' &&
+                    draft.openaiBaseUrl === preset.baseUrl);
+                return (
+                  <div
+                    key={preset.id}
+                    className={`free-preset-card ${isSelected ? 'active' : ''}`}
+                  >
+                    <div className="free-preset-head">
+                      <strong>{preset.name}</strong>
+                      <span className="free-preset-badge">{preset.badge}</span>
+                    </div>
+                    <p className="free-preset-desc">{preset.description}</p>
+                    <div className="free-preset-actions">
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
+                        onClick={() => applyFreePreset(preset)}
+                      >
+                        <Check size={12} />
+                        <span>一键填入</span>
+                      </button>
+                      <a
+                        href={preset.signupUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="free-preset-link"
+                      >
+                        <span>{preset.signupLabel}</span>
+                        <ExternalLink size={11} />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
           {draft.provider === 'gemini' && (
             <>
               <div className="field-group">
                 <label className="field-label" htmlFor="gemini-key">
-                  Gemini API Key
+                  Gemini API Key（Google AI Studio 免费领取）
                 </label>
                 <input
                   id="gemini-key"
@@ -471,7 +574,7 @@ export function SettingsView({
               </div>
               <div className="field-group">
                 <label className="field-label" htmlFor="gemini-model">
-                  模型名称（推荐多模态模型）
+                  模型名称（原生支持多图、PDF、录音理解）
                 </label>
                 <input
                   id="gemini-model"
@@ -483,7 +586,7 @@ export function SettingsView({
                 />
               </div>
               <p className="settings-desc">
-                推荐使用 <code>gemini-4-hydrogen</code> 或 <code>gemini-3.5-flash-lite</code>，原生支持直接看拍照书页、读 PDF 附件和解析网页链接。
+                推荐使用 <code>gemini-4-hydrogen</code> 或 <code>gemini-3.5-flash-lite</code>，原生支持直接看多张书页照片、读 PDF 附件、听录音与解析网页链接。
               </p>
               <button type="submit" className="primary-btn" style={{ alignSelf: 'flex-start' }}>
                 保存 Gemini 配置
@@ -495,26 +598,26 @@ export function SettingsView({
             <>
               <div className="field-group">
                 <label className="field-label" htmlFor="openai-url">
-                  Base URL（支持 DeepSeek / 通义千问 / OpenRouter / Ollama）
+                  Base URL（支持 GitHub Models / 智谱 / 硅基流动 / DeepSeek / Ollama）
                 </label>
                 <input
                   id="openai-url"
                   type="url"
                   className="text-input"
-                  placeholder="https://api.openai.com/v1"
+                  placeholder="https://models.github.ai/inference"
                   value={draft.openaiBaseUrl}
                   onChange={(e) => setDraft({ ...draft, openaiBaseUrl: e.target.value })}
                 />
               </div>
               <div className="field-group">
                 <label className="field-label" htmlFor="openai-key">
-                  API Key
+                  API Key / GitHub Token
                 </label>
                 <input
                   id="openai-key"
                   type="password"
                   className="text-input"
-                  placeholder="sk-..."
+                  placeholder="github_pat_... 或 sk-..."
                   value={draft.openaiApiKey}
                   onChange={(e) => setDraft({ ...draft, openaiApiKey: e.target.value })}
                 />
@@ -527,7 +630,7 @@ export function SettingsView({
                   id="openai-model"
                   type="text"
                   className="text-input"
-                  placeholder="gpt-4o-mini / deepseek-chat / qwen-vl-max"
+                  placeholder="openai/gpt-4o-mini / glm-4-flash / deepseek-chat"
                   value={draft.openaiModel}
                   onChange={(e) => setDraft({ ...draft, openaiModel: e.target.value })}
                 />
@@ -538,6 +641,47 @@ export function SettingsView({
             </>
           )}
         </form>
+
+        {/* Cross-App Forwarding Guide (Android Web Share Target + iOS Shortcuts) */}
+        <section className="settings-card">
+          <h2 className="settings-card-title">
+            <Share2 size={16} />
+            <span>从其他软件转发资料到 Folio</span>
+          </h2>
+          <p className="settings-desc">
+            在微信、知乎、小红书、浏览器、WPS 或相册看到好资料？可以直接一键转发进 Folio 收集箱，最高支持 <strong>100 MB</strong> 单文件附件。
+          </p>
+
+          <details className="sync-guide" open>
+            <summary>Android / Chrome（原生系统「分享 → Folio」）</summary>
+            <ol>
+              <li>用 Chrome 或 Edge 打开 Folio 网页版，点右上角菜单选择<strong>「添加到主屏幕 / 安装应用」</strong>。</li>
+              <li>安装后，Folio 会自动注册到系统分享菜单（Web Share Target）。</li>
+              <li>在任意 App 里选中文字、网页链接、图片、PDF/Word/PPT 或录音，点<strong>「分享 → Folio」</strong>即可自动带内容弹出收集页！</li>
+            </ol>
+          </details>
+
+          <details className="sync-guide">
+            <summary>iPhone / iPad（3 步配置 Apple 快捷指令转发）</summary>
+            <ol>
+              <li>打开 iPhone / iPad 自带的<strong>「快捷指令」App</strong>，点右上角 <code>+</code> 新建，开启「在共享表单中显示」。</li>
+              <li>添加操作<strong>「打开 URL」</strong>，粘贴下方链接，并将对应占位符替换为共享输入（URL 编码后传入）。</li>
+              <li>以后在 Safari、微信、备忘录点系统分享 → 选该快捷指令，就会自动跳转到 Folio 并填好标题、链接与正文。</li>
+            </ol>
+            <div className="share-url-box">
+              <code>{shortcutUrlTemplate}</code>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ minHeight: 30, padding: '0 10px', fontSize: 12, flexShrink: 0 }}
+                onClick={handleCopyShortcutUrl}
+              >
+                {copiedShortcut ? <Check size={12} /> : <ClipboardCopy size={12} />}
+                <span>{copiedShortcut ? '已复制' : '复制模板'}</span>
+              </button>
+            </div>
+          </details>
+        </section>
 
         {/* Custom AI Templates Manager */}
         <section className="settings-card">
@@ -709,7 +853,7 @@ export function SettingsView({
             </button>
           </div>
           <div style={{ fontSize: 12, color: 'var(--ink-muted)', paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}>
-            Folio v1.5.0 · MIT Open Source License · 本地优先 + 多端云同步 + 深色模式
+            Folio v1.6.0 · MIT Open Source License · 免费 AI 接入 + 100MB 多格式 + 跨软件转发
           </div>
         </section>
       </div>

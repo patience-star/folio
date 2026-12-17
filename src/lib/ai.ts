@@ -12,8 +12,8 @@ import type {
   StudyOutput,
   TermEntry,
 } from '../types';
-import { dataUrlToBase64 } from './media';
-import { uid } from './db';
+import { blobToBase64, dataUrlToBase64 } from './media';
+import { getMediaBlobsForItem, uid } from './db';
 
 export interface GeneratedCardDraft {
   front: string;
@@ -31,6 +31,83 @@ export interface AIOrganizeResult {
   usedProvider: string;
 }
 
+export interface FreeAPIPreset {
+  id: string;
+  name: string;
+  badge: string;
+  description: string;
+  provider: 'gemini' | 'openai';
+  baseUrl?: string;
+  model: string;
+  signupUrl: string;
+  signupLabel: string;
+}
+
+export const FREE_API_PRESETS: FreeAPIPreset[] = [
+  {
+    id: 'github-models',
+    name: 'GitHub Models',
+    badge: '用现有 GitHub 账号免费',
+    description: '无需注册新平台！直接用你的 GitHub 账号创建带 models:read 权限的 Token 即可免费调用。',
+    provider: 'openai',
+    baseUrl: 'https://models.github.ai/inference',
+    model: 'openai/gpt-4o-mini',
+    signupUrl: 'https://github.com/settings/personal-access-tokens/new',
+    signupLabel: '去 GitHub 生成免费 Token',
+  },
+  {
+    id: 'google-ai-studio',
+    name: 'Google AI Studio',
+    badge: '免费看图/读 PDF/听音频',
+    description: '登录个人 Google 账号免费生成 Gemini Key（免绑卡），多模态理解图片/PDF/录音最强。',
+    provider: 'gemini',
+    model: 'gemini-4-hydrogen',
+    signupUrl: 'https://aistudio.google.com/apikey',
+    signupLabel: '去 AI Studio 领免费 Key',
+  },
+  {
+    id: 'zhipu-free',
+    name: '智谱 BigModel',
+    badge: '国内直连免费模型',
+    description: '国内网络直连免代理，注册即享 GLM-4-Flash 永久免费额度（另有视觉模型 glm-4v-flash）。',
+    provider: 'openai',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    model: 'glm-4-flash',
+    signupUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+    signupLabel: '去智谱领免费 Key',
+  },
+  {
+    id: 'siliconflow-free',
+    name: '硅基流动 SiliconFlow',
+    badge: '国内直连开源免费层',
+    description: '国内高速直连，提供 Qwen / DeepSeek 开源轻量模型免费额度。',
+    provider: 'openai',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    model: 'Qwen/Qwen2.5-7B-Instruct',
+    signupUrl: 'https://cloud.siliconflow.cn/account/ak',
+    signupLabel: '去硅基流动领 Key',
+  },
+  {
+    id: 'ollama-local',
+    name: '本地 Ollama',
+    badge: '100% 离线免费',
+    description: '连接自己电脑本地运行的开源模型（需开启 OLLAMA_ORIGINS=*）。',
+    provider: 'openai',
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'qwen2.5:7b',
+    signupUrl: 'https://ollama.com/',
+    signupLabel: '了解 Ollama',
+  },
+];
+
+export const WEB_AI_PORTALS = [
+  { name: 'DeepSeek', url: 'https://chat.deepseek.com/' },
+  { name: '豆包', url: 'https://www.doubao.com/chat/' },
+  { name: 'Kimi', url: 'https://kimi.moonshot.cn/' },
+  { name: 'ChatGPT', url: 'https://chatgpt.com/' },
+  { name: 'Gemini', url: 'https://gemini.google.com/' },
+];
+
 export async function organizeWithAI(
   item: StudyItem,
   template: AITemplate,
@@ -40,21 +117,109 @@ export async function organizeWithAI(
     return runLocalOfflineOrganize(item, template);
   }
 
+  if (settings.provider === 'bridge') {
+    throw new Error('BRIDGE_MODE_REQUIRED');
+  }
+
   if (settings.provider === 'gemini') {
     if (!settings.geminiApiKey.trim()) {
-      throw new Error('请先在「设置」中填写你的 Gemini API Key，或切换为离线基础整理。');
+      throw new Error('请先在「设置」中填写你的 Gemini API Key，或切换为「免费网页 AI 桥接」模式。');
     }
     return runGeminiOrganize(item, template, settings);
   }
 
   if (!settings.openaiApiKey.trim()) {
-    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key，或切换为离线基础整理。');
+    throw new Error('请先在「设置」中填写你的 API Key（支持 GitHub Models / 智谱等免费预设），或切换为「免费网页 AI 桥接」。');
   }
   return runOpenAICompatibleOrganize(item, template, settings);
 }
 
 /* ============================================================================
- * 1. Gemini Interactions API (@google/genai >= 3.x)
+ * 0. Zero-Cost Web AI Account Bridge (Copy Prompt -> User's Free AI -> Paste Back)
+ * ========================================================================== */
+
+export function buildBridgePrompt(item: StudyItem, template: AITemplate): string {
+  const formatGuide: Record<OutputFormat, string> = {
+    markdown:
+      '请直接输出排版优美的中文 Markdown（涉及数学公式请用 LaTeX：$...$ 或 $$...$$）。',
+    flashcards:
+      '请严格按以下 JSON 格式输出（仅输出 JSON 代码块即可）：\n```json\n{\n  "tags": ["标签1", "标签2"],\n  "summary": "一句话总结",\n  "cards": [\n    { "front": "具体问题（可用 LaTeX）", "back": "准确答案", "hint": "简短提示" }\n  ]\n}\n```',
+    checklist:
+      '请严格按以下 JSON 格式输出（仅输出 JSON 代码块即可）：\n```json\n{\n  "tags": ["标签1", "标签2"],\n  "steps": [\n    { "text": "以动词开头的实操步骤", "note": "关键细节或避坑提示" }\n  ]\n}\n```',
+    terms:
+      '请严格按以下 JSON 格式输出（仅输出 JSON 代码块即可）：\n```json\n{\n  "tags": ["标签1", "标签2"],\n  "terms": [\n    { "term": "核心术语", "subtitle": "英文/公式", "definition": "精准定义", "example": "使用例子" }\n  ]\n}\n```',
+  };
+
+  const parts: string[] = [
+    `请帮我按【${template.name}】整理下面这份学习资料。`,
+    `要求：${template.prompt}`,
+    `输出规范：${formatGuide[template.format]}`,
+    `资料标题：${item.title}`,
+  ];
+  if (item.sourceUrl) parts.push(`来源链接：${item.sourceUrl}`);
+  if (item.rawContent.trim()) {
+    parts.push(`资料正文：\n${item.rawContent.trim().slice(0, 28_000)}`);
+  } else {
+    parts.push('（提示：这份资料为图片/附件，可在你的免费 AI 聊天框里顺手把原图或文档一起发给它）');
+  }
+  return parts.join('\n\n');
+}
+
+export function parseBridgeResponse(rawText: string, template: AITemplate): AIOrganizeResult {
+  const cleaned = rawText.trim();
+  if (!cleaned) {
+    throw new Error('请先粘贴网页 AI 返回的内容。');
+  }
+
+  // Try structured JSON first for all formats
+  try {
+    return parseStructuredResponse(cleaned, template.format, '网页 AI 账号桥接');
+  } catch {
+    // Graceful smart fallback if user's web AI replied in plain Markdown instead of JSON
+    if (template.format === 'markdown') {
+      return { tags: [], markdown: cleaned, usedProvider: '网页 AI 账号桥接' };
+    }
+
+    if (template.format === 'checklist') {
+      const lines = cleaned
+        .split('\n')
+        .map((l) => l.replace(/^[-*•\d.)、\s[\]xX]+/, '').trim())
+        .filter((l) => l.length >= 3);
+      if (lines.length > 0) {
+        return {
+          tags: [],
+          checklist: lines.slice(0, 15).map((text) => ({ id: uid('ck'), text, done: false })),
+          usedProvider: '网页 AI 账号桥接',
+        };
+      }
+    }
+
+    if (template.format === 'flashcards') {
+      // Parse Q/A pairs written in Chinese or English Markdown
+      const pairs: GeneratedCardDraft[] = [];
+      const regex = /(?:问|Q\d*|问题)[：:]\s*([^\n]+)\n+(?:答|A\d*|答案)[：:]\s*([^\n]+)/gi;
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(cleaned)) !== null) {
+        pairs.push({ front: m[1].trim(), back: m[2].trim() });
+      }
+      if (pairs.length > 0) {
+        return {
+          tags: [],
+          flashcards: pairs,
+          summary: `已从网页 AI 回复中自动解析 ${pairs.length} 张闪卡并加入复习队列。`,
+          usedProvider: '网页 AI 账号桥接',
+        };
+      }
+    }
+
+    throw new Error(
+      '未能识别其中的结构化格式。请确认你复制了网页 AI 输出的完整 JSON 代码块，或切到「结构化精华笔记」模板直接导入任意 Markdown。'
+    );
+  }
+}
+
+/* ============================================================================
+ * 1. Gemini Interactions API (@google/genai >= 3.x) — Full Multimodal + 18MB Blobs
  * ========================================================================== */
 
 function getResponseSchema(format: OutputFormat): Record<string, unknown> {
@@ -158,14 +323,71 @@ function buildInstructionPrompt(item: StudyItem, template: AITemplate): string {
     parts.push(`来源链接：${item.sourceUrl}`);
   }
   if (item.rawContent.trim()) {
-    parts.push(`资料内容：\n${item.rawContent.trim()}`);
+    parts.push(`资料内容：\n${item.rawContent.trim().slice(0, 60_000)}`);
   } else if (item.sourceType === 'image') {
     parts.push('请直接识别并理解附带的图片内容（例如书页、课件或截图），然后按模板要求整理。');
-  } else if (item.sourceType === 'pdf') {
-    parts.push('请直接阅读附带的 PDF 文档，然后按模板要求整理。');
+  } else if (item.sourceType === 'audio') {
+    parts.push('请先听取并理解附带的音频录音内容，再按模板要求整理成学习资料。');
+  } else if (item.sourceType === 'pdf' || item.sourceType === 'document') {
+    parts.push('请直接阅读附带的文档，然后按模板要求整理。');
   }
 
   return parts.join('\n\n');
+}
+
+async function buildGeminiMediaBlocks(item: StudyItem): Promise<Array<Record<string, unknown>>> {
+  const blocks: Array<Record<string, unknown>> = [];
+  const MAX_INLINE_BYTES = 18 * 1024 * 1024;
+
+  // 1. Multi-image attachments stored as compressed previews
+  const imagePrevs = (item.attachments || []).filter(
+    (a) => a.mimeType.startsWith('image/') && a.previewDataUrl
+  );
+  if (imagePrevs.length > 0) {
+    for (const img of imagePrevs.slice(0, 10)) {
+      blocks.push({
+        type: 'image',
+        mime_type: img.mimeType || 'image/jpeg',
+        data: dataUrlToBase64(img.previewDataUrl!),
+      });
+    }
+  } else if (item.sourceType === 'image' && item.mediaDataUrl) {
+    blocks.push({
+      type: 'image',
+      mime_type: item.mediaMimeType || 'image/jpeg',
+      data: dataUrlToBase64(item.mediaDataUrl),
+    });
+  }
+
+  // 2. Binary PDF or Audio blobs from Dexie mediaBlobs store (up to 18MB inline)
+  const blobs = await getMediaBlobsForItem(item.id);
+  for (const rec of blobs) {
+    if (rec.sizeBytes > MAX_INLINE_BYTES) continue;
+    if (rec.mimeType === 'application/pdf') {
+      blocks.push({
+        type: 'document',
+        mime_type: 'application/pdf',
+        data: await blobToBase64(rec.blob),
+      });
+    } else if (rec.mimeType.startsWith('audio/')) {
+      blocks.push({
+        type: 'audio',
+        mime_type: rec.mimeType,
+        data: await blobToBase64(rec.blob),
+      });
+    }
+  }
+
+  // Legacy inline PDF fallback
+  if (blobs.length === 0 && item.sourceType === 'pdf' && item.mediaDataUrl) {
+    blocks.push({
+      type: 'document',
+      mime_type: 'application/pdf',
+      data: dataUrlToBase64(item.mediaDataUrl),
+    });
+  }
+
+  return blocks;
 }
 
 async function runGeminiOrganize(
@@ -176,23 +398,11 @@ async function runGeminiOrganize(
   const ai = new GoogleGenAI({ apiKey: settings.geminiApiKey.trim() });
   const model = settings.geminiModel.trim() || 'gemini-4-hydrogen';
 
+  const mediaBlocks = await buildGeminiMediaBlocks(item);
   const inputBlocks: Array<Record<string, unknown>> = [
     { type: 'text', text: buildInstructionPrompt(item, template) },
+    ...mediaBlocks,
   ];
-
-  if (item.sourceType === 'image' && item.mediaDataUrl) {
-    inputBlocks.push({
-      type: 'image',
-      mime_type: item.mediaMimeType || 'image/jpeg',
-      data: dataUrlToBase64(item.mediaDataUrl),
-    });
-  } else if (item.sourceType === 'pdf' && item.mediaDataUrl) {
-    inputBlocks.push({
-      type: 'document',
-      mime_type: 'application/pdf',
-      data: dataUrlToBase64(item.mediaDataUrl),
-    });
-  }
 
   const useUrlContext = Boolean(item.sourceType === 'url' && item.sourceUrl && !item.rawContent.trim());
 
@@ -224,7 +434,7 @@ async function runGeminiOrganize(
 }
 
 /* ============================================================================
- * 2. OpenAI-Compatible API (OpenAI / DeepSeek / Qwen / OpenRouter / Ollama)
+ * 2. OpenAI-Compatible API (GitHub Models / Zhipu / SiliconFlow / OpenAI / Ollama)
  * ========================================================================== */
 
 async function runOpenAICompatibleOrganize(
@@ -232,18 +442,25 @@ async function runOpenAICompatibleOrganize(
   template: AITemplate,
   settings: AISettings
 ): Promise<AIOrganizeResult> {
-  const baseUrl = (settings.openaiBaseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const model = settings.openaiModel.trim() || 'gpt-4o-mini';
+  const baseUrl = (settings.openaiBaseUrl.trim() || 'https://models.github.ai/inference').replace(
+    /\/+$/,
+    ''
+  );
+  const model = settings.openaiModel.trim() || 'openai/gpt-4o-mini';
 
   const userContent: Array<Record<string, unknown>> = [
     { type: 'text', text: buildInstructionPrompt(item, template) },
   ];
 
-  if (item.sourceType === 'image' && item.mediaDataUrl) {
-    userContent.push({
-      type: 'image_url',
-      image_url: { url: item.mediaDataUrl },
-    });
+  const imagePrevs = (item.attachments || []).filter(
+    (a) => a.mimeType.startsWith('image/') && a.previewDataUrl
+  );
+  if (imagePrevs.length > 0) {
+    for (const img of imagePrevs.slice(0, 6)) {
+      userContent.push({ type: 'image_url', image_url: { url: img.previewDataUrl } });
+    }
+  } else if (item.sourceType === 'image' && item.mediaDataUrl) {
+    userContent.push({ type: 'image_url', image_url: { url: item.mediaDataUrl } });
   }
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
@@ -334,13 +551,17 @@ function parseStructuredResponse(
     : [];
 
   if (format === 'flashcards') {
-    const rawCards = Array.isArray(obj.cards) ? obj.cards : [];
+    const rawCards = Array.isArray(obj.cards)
+      ? obj.cards
+      : Array.isArray(obj.flashcards)
+        ? obj.flashcards
+        : [];
     const flashcards: GeneratedCardDraft[] = rawCards
       .map((c) => {
         const rec = c as Record<string, unknown>;
         return {
-          front: String(rec.front || '').trim(),
-          back: String(rec.back || '').trim(),
+          front: String(rec.front || rec.question || rec.q || '').trim(),
+          back: String(rec.back || rec.answer || rec.a || '').trim(),
           hint: rec.hint ? String(rec.hint).trim() : undefined,
         };
       })
@@ -359,13 +580,19 @@ function parseStructuredResponse(
   }
 
   if (format === 'checklist') {
-    const rawSteps = Array.isArray(obj.steps) ? obj.steps : [];
+    const rawSteps = Array.isArray(obj.steps)
+      ? obj.steps
+      : Array.isArray(obj.checklist)
+        ? obj.checklist
+        : Array.isArray(obj.items)
+          ? obj.items
+          : [];
     const checklist: ChecklistEntry[] = rawSteps
       .map((s) => {
         const rec = s as Record<string, unknown>;
         return {
           id: uid('ck'),
-          text: String(rec.text || '').trim(),
+          text: String(rec.text || rec.title || rec.step || '').trim(),
           note: rec.note ? String(rec.note).trim() : undefined,
           done: false,
         };
@@ -376,14 +603,18 @@ function parseStructuredResponse(
   }
 
   if (format === 'terms') {
-    const rawTerms = Array.isArray(obj.terms) ? obj.terms : [];
+    const rawTerms = Array.isArray(obj.terms)
+      ? obj.terms
+      : Array.isArray(obj.glossary)
+        ? obj.glossary
+        : [];
     const terms: TermEntry[] = rawTerms
       .map((t) => {
         const rec = t as Record<string, unknown>;
         return {
-          term: String(rec.term || '').trim(),
+          term: String(rec.term || rec.name || '').trim(),
           subtitle: rec.subtitle ? String(rec.subtitle).trim() : undefined,
-          definition: String(rec.definition || '').trim(),
+          definition: String(rec.definition || rec.meaning || '').trim(),
           example: rec.example ? String(rec.example).trim() : undefined,
         };
       })
@@ -400,7 +631,7 @@ function parseStructuredResponse(
 }
 
 /* ============================================================================
- * 4. Lightweight Local Offline Organizer (Zero Hardcoded Demo Data)
+ * 4. Lightweight Local Offline Organizer (Preserves $$...$$ Display Math)
  * ========================================================================== */
 
 async function runLocalOfflineOrganize(
@@ -421,7 +652,7 @@ async function runLocalOfflineOrganize(
     .filter((s) => s.length >= 4);
 
   const p1 = sentences[0] || item.title;
-  const p2 = sentences[1] || '在「设置」中填入 Gemini 或 OpenAI 兼容 API Key，即可启用真实多模态深度整理。';
+  const p2 = sentences[1] || '可在「设置」免费选用 GitHub Models / 智谱 / Google AI Studio 或零成本「网页 AI 账号桥接」。';
   const p3 = sentences[2] || '将整理后的核心要点转化为复习闪卡，按遗忘曲线定期回顾。';
 
   const tags = item.tags.filter((t) => t !== '待整理').slice(0, 3);
@@ -445,17 +676,17 @@ async function runLocalOfflineOrganize(
     ];
     return {
       tags,
-      summary: `（本地离线基础拆解）已提炼 ${cards.length} 张闪卡。接入 API Key 后可深度解析任意长文、图片与 PDF。`,
+      summary: `（本地离线基础拆解）已提炼 ${cards.length} 张闪卡。`,
       flashcards: cards,
       usedProvider: '本地基础整理',
     };
   }
 
   if (template.format === 'checklist') {
-    const steps: ChecklistEntry[] = (sentences.length ? sentences.slice(0, 5) : [p1, p2]).map(
+    const steps: ChecklistEntry[] = (sentences.length ? sentences.slice(0, 6) : [p1, p2]).map(
       (line) => ({
         id: uid('ck'),
-        text: line.slice(0, 64),
+        text: line.slice(0, 68),
         done: false,
       })
     );
@@ -487,7 +718,7 @@ async function runLocalOfflineOrganize(
       ? sentences.slice(1, 6).map((s) => `- ${s}`)
       : [`- ${p2}`, `- ${p3}`]),
     '',
-    '> 提示：当前未配置大模型 API Key，以上为本地基础整理结果。前往「设置」填入 Gemini 或 OpenAI 兼容密钥，即可解锁真实 AI 深度改写与图片/PDF 识别。',
+    '> 提示：当前为本地基础整理模式。你也可以在「设置」切到 **免费网页 AI 桥接**（免 Key 用自己的 DeepSeek / 豆包 / ChatGPT 账号）或一键启用 **GitHub Models / 智谱 / Gemini 免费层**。',
   ].join('\n');
 
   return { tags, markdown, usedProvider: '本地基础整理' };
@@ -503,7 +734,7 @@ function buildStudyContextSummary(item: StudyItem, outputs: StudyOutput[]): stri
     sections.push(`【来源链接】\n${item.sourceUrl}`);
   }
   if (item.rawContent.trim()) {
-    sections.push(`【原始资料】\n${item.rawContent.trim().slice(0, 6000)}`);
+    sections.push(`【原始资料】\n${item.rawContent.trim().slice(0, 8000)}`);
   }
   const mdOut = outputs.find((o) => o.format === 'markdown' && o.markdown);
   if (mdOut?.markdown) {
@@ -519,9 +750,12 @@ export async function askItemQuestion(
   question: string,
   settings: AISettings
 ): Promise<string> {
-  if (settings.provider === 'demo') {
-    await new Promise((r) => setTimeout(r, 260));
-    return `你正在围绕《${item.title}》提问：「${question}」。\n\n当前尚未配置大模型 API Key，因此仅处于本地离线状态。前往顶部 **「设置」** 填入你的 **Gemini** 或 **OpenAI 兼容（如 DeepSeek / 通义千问）** API Key 后，AI 助教会立刻结合这份资料的正文、图片与 PDF 为你深度解答并推导公式。`;
+  if (settings.provider === 'demo' || settings.provider === 'bridge') {
+    const copyPrompt = `${buildStudyContextSummary(item, outputs)}\n\n【我的疑问】\n${question}\n\n请用通俗清晰的方式结合资料解答，遇到数学公式请用 LaTeX（$...$ / $$...$$）。`;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(copyPrompt).catch(() => {});
+    }
+    return `### 已帮你打包好「带资料上下文的提问」并复制到剪贴板！\n\n你可以直接粘贴到你已登录的免费网页 AI（**DeepSeek / 豆包 / Kimi / ChatGPT / Gemini**）零费用获取深度解答；或者前往顶部 **「设置」** 一键开启免费的 **GitHub Models / 智谱 / Google AI Studio** 接口，实现页内自动直出答案。`;
   }
 
   const systemPrompt =
@@ -549,20 +783,8 @@ export async function askItemQuestion(
       .filter(Boolean)
       .join('\n\n');
 
-    const inputBlocks: Array<Record<string, unknown>> = [{ type: 'text', text: promptText }];
-    if (item.sourceType === 'image' && item.mediaDataUrl) {
-      inputBlocks.push({
-        type: 'image',
-        mime_type: item.mediaMimeType || 'image/jpeg',
-        data: dataUrlToBase64(item.mediaDataUrl),
-      });
-    } else if (item.sourceType === 'pdf' && item.mediaDataUrl) {
-      inputBlocks.push({
-        type: 'document',
-        mime_type: 'application/pdf',
-        data: dataUrlToBase64(item.mediaDataUrl),
-      });
-    }
+    const mediaBlocks = await buildGeminiMediaBlocks(item);
+    const inputBlocks: Array<Record<string, unknown>> = [{ type: 'text', text: promptText }, ...mediaBlocks];
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const interaction = await (ai.interactions as any).create({
@@ -577,11 +799,14 @@ export async function askItemQuestion(
   }
 
   if (!settings.openaiApiKey.trim()) {
-    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key。');
+    throw new Error('请先在「设置」中填写你的 API Key（支持 GitHub Models / 智谱免费预设）。');
   }
 
-  const baseUrl = (settings.openaiBaseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const model = settings.openaiModel.trim() || 'gpt-4o-mini';
+  const baseUrl = (settings.openaiBaseUrl.trim() || 'https://models.github.ai/inference').replace(
+    /\/+$/,
+    ''
+  );
+  const model = settings.openaiModel.trim() || 'openai/gpt-4o-mini';
 
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: `${systemPrompt}\n\n以下是用户的当前学习资料上下文：\n${contextText}` },
@@ -667,18 +892,17 @@ function buildLibraryDigest(
 }
 
 export async function runAICoach(req: AICoachRequest): Promise<string> {
-  if (req.settings.provider === 'demo') {
-    await new Promise((r) => setTimeout(r, 260));
-    const dueCount = req.flashcards.filter((c) => c.nextReviewAt <= Date.now()).length;
-    const inboxCount = req.items.filter((i) => i.status === 'inbox').length;
-    if (req.items.length === 0) {
-      return `你的知识库目前是全新的空状态！\n\n1. 先点右上角 **「+ 收集」** 存入你的第一份学习资料（文字、链接、书页照片或 PDF）。\n2. 在 **「设置」** 填入你的 Gemini 或 OpenAI 兼容 API Key，即可开启完整的跨资料串联、苏格拉底引导与费曼抽查。`;
+  const digest = buildLibraryDigest(req.items, req.outputs, req.flashcards, req.scopedItemIds);
+
+  if (req.settings.provider === 'demo' || req.settings.provider === 'bridge') {
+    const bridgePrompt = `${COACH_MODE_PROMPTS[req.mode]}\n\n${digest}\n\n【学生请求】\n${req.userPrompt}`;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(bridgePrompt).catch(() => {});
     }
-    return `## 本地学习概览\n\n当前知识库共有 **${req.items.length} 份资料**（其中 **${inboxCount} 份待整理**），到期复习闪卡 **${dueCount} 张**。\n\n> 当前尚未配置大模型 API Key。前往顶部 **「设置」** 填入你的 Gemini 或 OpenAI 兼容密钥后，AI 辅导家教将读取你的全部真实笔记，为你制定个性排期、跨资料串联并进行一对一追问批改。`;
+    return `### 已帮你把「知识库摘要 + 家教指令」打包复制到剪贴板！\n\n你可以直接粘贴到自己的免费网页 AI（**DeepSeek / 豆包 / Kimi / ChatGPT / Gemini**）零费用开聊；或者在顶部 **「设置」** 一键填入免费的 **GitHub Models / 智谱 / Google AI Studio** 密钥，即可在 Folio 内无缝自动对话。`;
   }
 
   const systemPrompt = `你是 Folio（折页）的私人 AI 辅导家教。${COACH_MODE_PROMPTS[req.mode]}\n排版要求：使用清晰优雅的中文 Markdown，凡涉及数学公式、复杂度与科学符号，均使用标准 LaTeX（行内 $...$，居中公式 $$...$$）。`;
-  const digest = buildLibraryDigest(req.items, req.outputs, req.flashcards, req.scopedItemIds);
   const recentHistory = req.history.slice(-8);
 
   if (req.settings.provider === 'gemini') {
@@ -709,10 +933,13 @@ export async function runAICoach(req: AICoachRequest): Promise<string> {
   }
 
   if (!req.settings.openaiApiKey.trim()) {
-    throw new Error('请先在「设置」中填写你的 OpenAI 兼容 API Key。');
+    throw new Error('请先在「设置」中填写你的 API Key（支持 GitHub Models / 智谱等免费预设）。');
   }
-  const baseUrl = (req.settings.openaiBaseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const model = req.settings.openaiModel.trim() || 'gpt-4o-mini';
+  const baseUrl = (req.settings.openaiBaseUrl.trim() || 'https://models.github.ai/inference').replace(
+    /\/+$/,
+    ''
+  );
+  const model = req.settings.openaiModel.trim() || 'openai/gpt-4o-mini';
 
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: `${systemPrompt}\n\n${digest}` },

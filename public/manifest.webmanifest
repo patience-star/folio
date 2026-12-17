@@ -1,13 +1,13 @@
 {
   "name": "Folio — AI 反吃灰学习箱",
   "short_name": "Folio",
-  "description": "开源、极简现代风的 AI 学习资料整理与间隔复习工具，适配手机与平板。",
+  "description": "开源、极简书刊风的 AI 学习资料整理与间隔复习工具，适配手机与平板。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#F8F8F7",
-  "theme_color": "#F8F8F7",
+  "background_color": "#F5F4F0",
+  "theme_color": "#F5F4F0",
   "icons": [
     {
       "src": "./pwa-192x192.png",
@@ -26,5 +26,31 @@
       "sizes": "any",
       "type": "image/svg+xml"
     }
-  ]
+  ],
+  "share_target": {
+    "action": "./share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "media",
+          "accept": [
+            "image/*",
+            "audio/*",
+            "application/pdf",
+            ".pdf",
+            ".docx",
+            ".pptx",
+            ".epub",
+            ".md",
+            ".txt"
+          ]
+        }
+      ]
+    }
+  }
 }
