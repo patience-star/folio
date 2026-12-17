@@ -113,10 +113,10 @@ export function SettingsView({
     <div className="page-scroll">
       <div className="page-container">
         <div>
-          <h1 className="brand-title" style={{ fontSize: 22 }}>
+          <h1 className="editorial-page-title">
             设置与数据中心
           </h1>
-          <p className="settings-desc" style={{ marginTop: 2 }}>
+          <p className="settings-desc" style={{ marginTop: 3 }}>
             本地优先 · 所有资料与 API Key 均仅保存在你的设备浏览器里，不经过第三方服务器。
           </p>
         </div>

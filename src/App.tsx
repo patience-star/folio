@@ -307,95 +307,93 @@ export function App() {
 
   const providerChipText =
     settings.provider === 'demo'
-      ? '免 Key 演示模式'
+      ? '演示模式'
       : settings.provider === 'gemini'
-        ? `Gemini · ${settings.geminiModel}`
-        : `OpenAI 兼容`;
+        ? 'Gemini'
+        : 'OpenAI 兼容';
 
   if (!ready) {
     return (
       <div className="empty-state" style={{ height: '100dvh' }}>
-        <BrandIcon size={44} />
-        <p>正在加载本地知识库...</p>
+        <BrandIcon size={42} />
+        <p>正在加载本地知识库…</p>
       </div>
     );
   }
 
   return (
     <div className="app-shell">
-      {/* Tablet & Desktop Left Rail */}
-      <aside className="desktop-rail" aria-label="主导航">
-        <div className="rail-top">
-          <div className="rail-brand">
-            <BrandIcon size={30} />
-            <div>
-              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2 }}>
-                Folio
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>AI 反吃灰学习箱</div>
-            </div>
+      {/* Unified Minimalist Top Navigation Bar */}
+      <header className="top-bar" aria-label="顶部主导航">
+        <div className="top-bar-row">
+          <div className="top-bar-left">
+            <BrandIcon size={28} />
+            <span className="brand-wordmark">Folio</span>
+            <span className="brand-sub-tag">折页</span>
           </div>
 
-          <button
-            type="button"
-            className="primary-btn"
-            style={{ width: '100%' }}
-            onClick={() => setCaptureOpen(true)}
-          >
-            <Plus size={16} />
-            <span>收集新资料</span>
-          </button>
-
-          <nav className="rail-nav">
+          <nav className="top-nav-pills" role="tablist" aria-label="视图切换">
             <button
               type="button"
-              className={`rail-btn ${activeTab === 'inbox' ? 'active' : ''}`}
-              onClick={() => setActiveTab('inbox')}
+              role="tab"
+              aria-selected={activeTab === 'inbox'}
+              className={`top-nav-btn ${activeTab === 'inbox' ? 'active' : ''}`}
+              onClick={() => {
+                setActiveTab('inbox');
+                setMobileDetailOpen(false);
+              }}
             >
-              <span className="rail-btn-left">
-                <Inbox size={17} />
-                <span>收集箱</span>
-              </span>
-              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{items.length}</span>
+              <Inbox size={15} />
+              <span>收集箱</span>
+              <span className="nav-muted-count">{items.length}</span>
             </button>
 
             <button
               type="button"
-              className={`rail-btn ${activeTab === 'review' ? 'active' : ''}`}
+              role="tab"
+              aria-selected={activeTab === 'review'}
+              className={`top-nav-btn ${activeTab === 'review' ? 'active' : ''}`}
               onClick={() => setActiveTab('review')}
             >
-              <span className="rail-btn-left">
-                <Layers size={17} />
-                <span>每日复习</span>
-              </span>
-              {dueCount > 0 && <span className="rail-badge">{dueCount}</span>}
+              <Layers size={15} />
+              <span>每日复习</span>
+              {dueCount > 0 && <span className="nav-due-badge">{dueCount}</span>}
             </button>
 
             <button
               type="button"
-              className={`rail-btn ${activeTab === 'settings' ? 'active' : ''}`}
+              role="tab"
+              aria-selected={activeTab === 'settings'}
+              className={`top-nav-btn ${activeTab === 'settings' ? 'active' : ''}`}
               onClick={() => setActiveTab('settings')}
             >
-              <span className="rail-btn-left">
-                <Settings size={17} />
-                <span>设置与模板</span>
-              </span>
+              <Settings size={15} />
+              <span>设置与模板</span>
             </button>
           </nav>
-        </div>
 
-        <div style={{ padding: '8px 8px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <button
-            type="button"
-            className={`mode-chip ${settings.provider !== 'demo' ? 'is-live' : ''}`}
-            style={{ textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis' }}
-            onClick={() => setActiveTab('settings')}
-            title="点击切换 AI 接口或配置 API Key"
-          >
-            {providerChipText}
-          </button>
+          <div className="top-bar-right">
+            <button
+              type="button"
+              className={`mode-chip desktop-only-chip ${settings.provider !== 'demo' ? 'is-live' : ''}`}
+              onClick={() => setActiveTab('settings')}
+              title="点击切换 AI 接口或配置 API Key"
+            >
+              {providerChipText}
+            </button>
+
+            <button
+              type="button"
+              className="top-capture-btn"
+              onClick={() => setCaptureOpen(true)}
+              aria-label="快速收集资料"
+            >
+              <Plus size={16} strokeWidth={2.2} />
+              <span>收集</span>
+            </button>
+          </div>
         </div>
-      </aside>
+      </header>
 
       {/* Main Content Area */}
       <main className="main-area">
@@ -403,26 +401,12 @@ export function App() {
           <div className={`inbox-layout ${mobileDetailOpen ? 'has-mobile-detail' : ''}`}>
             {/* Inbox List Pane */}
             <section className="inbox-list-pane" aria-label="学习收集箱列表">
-              <header className="pane-header">
-                <div className="brand-lockup">
-                  <BrandIcon size={28} />
-                  <h1 className="brand-title">Folio</h1>
-                </div>
-                <button
-                  type="button"
-                  className={`mode-chip ${settings.provider !== 'demo' ? 'is-live' : ''}`}
-                  onClick={() => setActiveTab('settings')}
-                >
-                  {settings.provider === 'demo' ? '演示模式' : 'AI 已就绪'}
-                </button>
-              </header>
-
               <div className="search-row">
                 <div className="search-box">
-                  <Search size={16} color="var(--ink-muted)" />
+                  <Search size={15} color="var(--ink-muted)" />
                   <input
                     type="search"
-                    placeholder="搜索标题、正文或标签..."
+                    placeholder="搜索标题、正文或标签…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     aria-label="搜索学习资料"
@@ -434,7 +418,7 @@ export function App() {
                       aria-label="清空搜索"
                       style={{ color: 'var(--ink-muted)', display: 'flex' }}
                     >
-                      <X size={15} />
+                      <X size={14} />
                     </button>
                   )}
                 </div>
@@ -466,9 +450,9 @@ export function App() {
               <div className="item-scroll">
                 {filteredItems.length === 0 ? (
                   <div className="empty-state">
-                    <Sparkles size={28} strokeWidth={1.5} />
+                    <Sparkles size={26} strokeWidth={1.5} />
                     <h3>还没有匹配的资料</h3>
-                    <p>点击右下角「+」随手丢进文章链接、课堂笔记、书页照片或 PDF。</p>
+                    <p>点击右上角「+ 收集」，随手放入文章链接、课堂笔记、书页照片或 PDF。</p>
                   </div>
                 ) : (
                   filteredItems.map((item) => {
@@ -491,11 +475,20 @@ export function App() {
                       >
                         <div className="item-card-top">
                           <div className="item-title">{item.title}</div>
-                          {item.starred && <Star size={14} fill="#18181B" color="#18181B" style={{ flexShrink: 0, marginTop: 3 }} />}
+                          {item.starred && (
+                            <Star
+                              size={13}
+                              fill="#18181B"
+                              color="#18181B"
+                              style={{ flexShrink: 0, marginTop: 4 }}
+                            />
+                          )}
                         </div>
 
                         {item.rawContent && (
-                          <div className="item-preview">{item.rawContent}</div>
+                          <div className="item-preview">
+                            {item.rawContent.replace(/\$\$[\s\S]*?\$\$/g, '[公式]').replace(/\$/g, '')}
+                          </div>
                         )}
 
                         <div className="item-meta-row">
@@ -505,7 +498,7 @@ export function App() {
                           </span>
                           <span className={`status-dot-tag ${item.status}`}>
                             {item.status === 'organized'
-                              ? `已整理 · ${itemOutputs.length} 份`
+                              ? `已整理 · ${itemOutputs.length}`
                               : '待整理'}
                           </span>
                           {itemCards.length > 0 && (
@@ -524,7 +517,7 @@ export function App() {
               </div>
             </section>
 
-            {/* Detail & AI Organization Pane */}
+            {/* Detail & LaTeX Reading Workspace */}
             <section className="inbox-detail-pane" aria-label="资料详情与 AI 整理">
               {selectedItem ? (
                 <ItemDetail
@@ -544,8 +537,8 @@ export function App() {
               ) : (
                 <div className="empty-state">
                   <BrandIcon size={44} />
-                  <h3>选择一份学习资料开始整理</h3>
-                  <p>在左侧点击任意资料，或新建收集，使用 AI 一键转换为精华笔记、闪卡、费曼白话或实操清单。</p>
+                  <h3>选择一份学习资料开始阅读与整理</h3>
+                  <p>左侧选取资料，或点击右上角「+ 收集」，以 LaTeX 书刊排版呈现精华笔记与复习闪卡。</p>
                 </div>
               )}
             </section>
@@ -580,53 +573,6 @@ export function App() {
           />
         )}
       </main>
-
-      {/* Mobile Floating Action Button */}
-      {activeTab === 'inbox' && !mobileDetailOpen && (
-        <button
-          type="button"
-          className="fab-capture"
-          onClick={() => setCaptureOpen(true)}
-          aria-label="快速收集资料"
-          title="快速收集资料"
-        >
-          <Plus size={24} strokeWidth={2.2} />
-        </button>
-      )}
-
-      {/* Mobile Bottom Tab Bar */}
-      <nav className="mobile-tabbar" aria-label="底部导航">
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'inbox' ? 'active' : ''}`}
-          onClick={() => {
-            setActiveTab('inbox');
-            setMobileDetailOpen(false);
-          }}
-        >
-          <Inbox size={20} strokeWidth={activeTab === 'inbox' ? 2.2 : 1.8} />
-          <span>收集箱</span>
-        </button>
-
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'review' ? 'active' : ''}`}
-          onClick={() => setActiveTab('review')}
-        >
-          <Layers size={20} strokeWidth={activeTab === 'review' ? 2.2 : 1.8} />
-          <span>复习</span>
-          {dueCount > 0 && <span className="badge-count">{dueCount}</span>}
-        </button>
-
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'settings' ? 'active' : ''}`}
-          onClick={() => setActiveTab('settings')}
-        >
-          <Settings size={20} strokeWidth={activeTab === 'settings' ? 2.2 : 1.8} />
-          <span>设置</span>
-        </button>
-      </nav>
 
       {/* Quick Capture Modal */}
       {captureOpen && (

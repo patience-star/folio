@@ -194,7 +194,7 @@ async function runGeminiOrganize(
   const params: Record<string, unknown> = {
     model,
     system_instruction:
-      '你是 Folio（折页）的极简学习整理助手。你的目标是将杂乱的学习资料提炼成高密度、极易复习的结构化知识，避免废话和套话。',
+      '你是 Folio（折页）的极简学术与学习整理助手。你的目标是将杂乱的学习资料提炼成高密度、极易复习的书刊级结构化知识，杜绝废话。凡涉及数学公式、算法复杂度、物理化学符号时，请优雅地使用标准 LaTeX 语法（行内用 $...$，独立公式用 $$...$$）。',
     input: inputBlocks,
   };
 
@@ -497,22 +497,22 @@ function buildTransformerDemoResult(template: AITemplate): AIOrganizeResult {
   if (template.format === 'flashcards') {
     return {
       tags,
-      summary: '已从自注意力机制摘录中提炼 3 张核心考点闪卡并加入今日复习。',
+      summary: '已从自注意力机制摘录中提炼 3 张含 LaTeX 公式的考点闪卡，并加入今日复习。',
       flashcards: [
         {
-          front: 'Transformer 为什么要在点积注意力中除以 √d_k（维度平方根）？',
-          back: '当向量维度 d_k 较大时，Q 和 K 的点积方差会随之变大，导致 softmax 陷入极端饱和区、梯度趋近于 0。除以 √d_k 可以将点积方差拉回 1 左右，保证反向传播梯度稳定。',
-          hint: '关键词：方差、softmax 饱和、梯度消失',
+          front: 'Transformer 为什么要在缩放点积注意力中除以 $\\sqrt{d_k}$？',
+          back: '当特征维度 $d_k$ 较大时，点积 $q \\cdot k$ 的方差会线性放大至 $d_k$，使 $\\operatorname{softmax}$ 进入极窄饱和区、梯度趋近于 $0$。除以 $\\sqrt{d_k}$ 可将方差稳定回 $1$，保证反向传播梯度健康。',
+          hint: '关键词：方差放大、$\\operatorname{softmax}$ 饱和、梯度消失',
         },
         {
-          front: '自注意力机制中的 Query (Q)、Key (K)、Value (V) 分别扮演什么角色？',
-          back: 'Q 表示当前词「想查询什么信息」，K 表示每个词「对外展示的检索标签」，V 表示每个词「实际携带的内容」。用 Q 去匹配所有 K 得到权重，再对 V 加权求和。',
+          front: '写出缩放点积自注意力公式，并说明 $Q, K, V$ 的分工。',
+          back: '$$\\operatorname{Attention}(Q, K, V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^{\\top}}{\\sqrt{d_k}}\\right) V$$\n其中 $Q$（Query）代表检索意图，$K$（Key）代表匹配索引，$V$（Value）承载实际语义内容。',
           hint: '类比图书馆检索：查询词 / 索引标签 / 书籍正文',
         },
         {
-          front: '相比 RNN，多头自注意力（Multi-Head Self-Attention）的两个最大优势是什么？',
-          back: '1）摆脱按时间步串行计算，支持大规模 GPU 并行训练；2）任意两位置距离恒为 O(1)，天然擅长捕捉长距离依赖，且多头能同时关注语法、指代、语义等不同子空间。',
-          hint: '并行度 + 长距离依赖 + 多子空间',
+          front: '相比循环网络（RNN），多头自注意力在路径长度与并行性上有什么本质优势？',
+          back: '任意两个位置之间的信号传递路径长度恒为 $\\mathcal{O}(1)$（RNN 为 $\\mathcal{O}(n)$），天然擅长长距离依赖，且摆脱时间步串行限制，可充分释放 GPU 矩阵并行算力。',
+          hint: '对比路径长度 $\\mathcal{O}(1)$ vs $\\mathcal{O}(n)$',
         },
       ],
       usedProvider: '免 Key 演示模式',
@@ -523,10 +523,10 @@ function buildTransformerDemoResult(template: AITemplate): AIOrganizeResult {
     return {
       tags,
       checklist: [
-        { id: uid('ck'), text: '手写一遍 Q、K、V 三个线性投影矩阵的维度变化', note: '从 (seq_len, d_model) 映射到多头 (heads, seq_len, d_k)', done: false },
-        { id: uid('ck'), text: '验证 QK^T 缩放因子 1/√d_k 对 softmax 分布的影响', note: '可用 5 行 Python 对比 d_k=64 时缩放前后的梯度大小', done: false },
-        { id: uid('ck'), text: '区分 Encoder 双向注意力与 Decoder 因果掩码（Causal Mask）', note: '预测下一个词时必须把未来位置设为 -∞', done: false },
-        { id: uid('ck'), text: '在 Folio 复习页完成 3 张自注意力考点卡片自测', note: '合上笔记能说出 Q/K/V 含义即算过关', done: false },
+        { id: uid('ck'), text: '手写推导 $Q, K, V$ 三个线性投影矩阵的维度变换', note: '从 $(n, d_{\\text{model}})$ 映射至多头 $(h, n, d_k)$，其中 $d_k = d_{\\text{model}} / h$', done: false },
+        { id: uid('ck'), text: '验证缩放因子 $1/\\sqrt{d_k}$ 对 $\\operatorname{softmax}$ 梯度分布的影响', note: '对比 $d_k = 64$ 时未缩放与缩放后的注意力权重熵值', done: false },
+        { id: uid('ck'), text: '区分 Encoder 双向注意力与 Decoder 因果掩码（Causal Mask）', note: '预测下一词元时将上三角未来位置置为 $-\\infty$', done: false },
+        { id: uid('ck'), text: '在 Folio 复习页完成 3 张自注意力考点卡片自测', note: '合上笔记能独立写出核心公式与 $Q/K/V$ 含义即算过关', done: false },
       ],
       usedProvider: '免 Key 演示模式',
     };
@@ -537,22 +537,22 @@ function buildTransformerDemoResult(template: AITemplate): AIOrganizeResult {
       tags,
       terms: [
         {
-          term: 'Self-Attention',
-          subtitle: '自注意力机制 · Attention(Q,K,V)',
-          definition: '让序列中的每个词直接与序列内所有词计算相关性权重，从而动态汇总上下文信息。',
-          example: '理解「苹果发布新款手机，它卖得很火」时，自注意力会把「它」高权重连向「手机」。',
-        },
-        {
-          term: 'Scaled Dot-Product',
-          subtitle: '缩放点积 · ÷ √d_k',
-          definition: '在计算 Q 和 K 点积后除以特征维度的平方根，避免大维度导致 softmax 梯度消失。',
-          example: '当 d_k = 64 时，点积结果先除以 8 再送入 softmax。',
+          term: 'Scaled Dot-Product Attention',
+          subtitle: '$\\operatorname{softmax}(QK^{\\top}/\\sqrt{d_k})V$',
+          definition: '让序列中的每个词元直接与全部位置计算相关性权重，再对语义向量 $V$ 加权汇总。',
+          example: '理解「苹果发布新款手机，它卖得很火」时，自注意力会把「它」的高权重直接连向「手机」。',
         },
         {
           term: 'Multi-Head Attention',
-          subtitle: '多头注意力',
-          definition: '并行运行多组独立的注意力投影头，让模型同时在不同表示子空间捕捉多样关系。',
-          example: '第 1 个头关注主谓搭配，第 2 个头关注代词指代，最后拼接融合。',
+          subtitle: '$\\operatorname{Concat}(\\text{head}_1, \\dots, \\text{head}_h) W^O$',
+          definition: '并行运行 $h$ 组独立的注意力投影子空间，让模型同时捕捉语法结构、指代关系与全局语义。',
+          example: '在 $d_{\\text{model}} = 512$、$h = 8$ 时，每个注意力头专注一个 $d_k = 64$ 的子空间。',
+        },
+        {
+          term: 'Positional Encoding',
+          subtitle: '位置编码 · $\\sin / \\cos$',
+          definition: '因自注意力对词序置换不变，需向输入向量注入正弦或旋转位置信息以恢复先后次序。',
+          example: '没有位置编码时，「猫追狗」与「狗追猫」在自注意力眼里完全等价。',
         },
       ],
       usedProvider: '免 Key 演示模式',
@@ -561,8 +561,8 @@ function buildTransformerDemoResult(template: AITemplate): AIOrganizeResult {
 
   const isFeynman = template.id === 'tpl-feynman' || /费曼|白话/.test(template.name);
   const markdown = isFeynman
-    ? `### 一个秒懂的生活类比\n想象你在一场圆桌讨论里听大家发言：**自注意力机制**就像每个人手里都拿着三张卡——\n- **Q（需求卡）**：我现在想听懂什么问题？\n- **K（名片卡）**：我擅长聊哪个话题？\n- **V（干货卡）**：我具体要分享的观点是什么？\n\n每当轮到你整理思路，你把自己的 **Q** 跟在场所有人的 **K** 快速对一遍：最对口的人你给 80% 注意力，不太相关的给 5%，最后按权重把大家的 **V** 融合成你此刻的理解。\n\n### 为什么比老式 RNN 强得多？\n- 老式 RNN 像传话游戏，必须从第 1 个人依次传到第 100 个人，既慢又容易传丢开头的话；\n- Transformer 让全场所有人**同一瞬间直接对视交流**，所以 GPU 可以全面并行，长文章开头和结尾也能瞬间呼应。\n\n### 常见误区纠正\n> 误区：以为 Q、K、V 是人为标好的标签。其实它们都是同一个输入向量乘以 3 组可学习权重矩阵自动演化出来的。`
-    : `### 一句话核心结论\n**Transformer 用可全并行的「自注意力机制」取代了串行 RNN，让序列中任意两个词都能一步直连建立全局依赖。**\n\n### 核心逻辑大纲\n- **核心公式**：\`Attention(Q, K, V) = softmax(Q K^T / sqrt(d_k)) V\`\n- **三元组分工**：\`Query\` 发起检索意图，\`Key\` 提供匹配索引，\`Value\` 承载被汇总的实际语义内容。\n- **为什么除以 √d_k**：稳定点积数值尺度，防止高维下 \`softmax\` 进入饱和区引发梯度消失。\n- **多头注意力（Multi-Head）**：拆成多个子空间并行关注语法、指代与长程语义，再拼接输出。\n\n### 深层洞察\n> 自注意力本身没有顺序概念，因此 Transformer 在实际架构中必须额外注入「位置编码（Positional Encoding）」来告诉模型词的先后次序。`;
+    ? `## 一个秒懂的生活类比\n想象你在一场圆桌讨论里听大家发言：**自注意力机制（Self-Attention）** 就像每个词手里都拿着三张卡：\n- **$Q$（需求卡 / Query）**：我现在想听懂什么信息？\n- **$K$（名片卡 / Key）**：我身上贴着什么检索标签？\n- **$V$（干货卡 / Value）**：我实际携带的语义内容是什么？\n\n$$\n\\operatorname{Attention}(Q, K, V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^{\\top}}{\\sqrt{d_k}}\\right) V\n$$\n\n每当轮到你整理思路，你把自己的 $Q$ 和全场所有人的 $K$ 做点积匹配：最对口的人分给 $80\\%$ 注意力，不相关的只给 $5\\%$，最后按权重把大家的 $V$ 融合成你此刻的理解。\n\n### 为什么比传统 RNN 强得多？\n- 老式 RNN 像传话游戏，信号从第 $1$ 步传到第 $n$ 步需要 $\\mathcal{O}(n)$ 步，既无法并行又容易忘掉开头；\n- Transformer 让序列任意两点以 $\\mathcal{O}(1)$ 路径直连，既能全面释放 GPU 并行算力，又能瞬间呼应长文首尾。\n\n> **常见误区纠正**：$Q, K, V$ 并不是人工标好的固定标签，而是同一个输入向量 $X$ 分别乘以三组可学习投影矩阵 $W^Q, W^K, W^V$ 在训练中自动演化出来的。`
+    : `## 核心定理与公式\n**Transformer 用可全并行的自注意力机制取代了串行 RNN，使序列中任意两个位置的依赖路径缩短至常数级 $\\mathcal{O}(1)$。**\n\n$$\n\\operatorname{Attention}(Q, K, V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^{\\top}}{\\sqrt{d_k}}\\right) V\n$$\n\n### 结构化要点\n- **三元组分工**：$Q = XW^Q$ 发起检索意图，$K = XW^K$ 提供索引特征，$V = XW^V$ 承载被聚合的语义内容。\n- **缩放因子 $\\frac{1}{\\sqrt{d_k}}$**：当向量维度 $d_k$ 增大时，点积方差按 $d_k$ 增长；除以 $\\sqrt{d_k}$ 可防止 $\\operatorname{softmax}$ 饱和导致梯度消失。\n- **多头投影（Multi-Head）**：并行运行 $h$ 组子空间注意力并将结果拼接为 $\\operatorname{Concat}(\\text{head}_1, \\dots, \\text{head}_h)W^O$，同时建模语法、指代与语义。\n\n> **深层洞察**：纯自注意力具有置换等变性（不感知先后顺序），因此必须配合位置编码（如正弦编码或 RoPE）才能完整刻画序列结构。`;
 
   return { tags, markdown, usedProvider: '免 Key 演示模式' };
 }

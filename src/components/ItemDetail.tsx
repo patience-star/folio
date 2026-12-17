@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { AITemplate, Flashcard, StudyItem, StudyOutput } from '../types';
-import { MarkdownView } from './MarkdownView';
+import { InlineRichText, MarkdownView } from './MarkdownView';
 import { exportItemToMarkdown } from '../lib/db';
 
 interface ItemDetailProps {
@@ -75,6 +75,12 @@ export function ItemDetail({
     templates.find((t) => t.id === selectedTemplateId) || templates[0];
   const isBusy = organizingTemplateId !== null;
 
+  const dateLabel = new Date(item.updatedAt).toLocaleDateString('zh-CN', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+
   const handleExportMarkdown = () => {
     const md = exportItemToMarkdown(item, outputs, cards);
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
@@ -89,22 +95,23 @@ export function ItemDetail({
   return (
     <div className="detail-wrap">
       <header className="detail-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="detail-topbar-left">
           <button
             type="button"
             className="icon-btn mobile-only-back"
             onClick={onBack}
             aria-label="返回列表"
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={17} />
             <span>收集箱</span>
           </button>
           <span className={`status-dot-tag ${item.status}`}>
             {item.status === 'organized' ? '已整理' : '待整理'}
           </span>
+          <span className="detail-date-stamp">{dateLabel}</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div className="detail-topbar-actions">
           <button
             type="button"
             className="icon-btn"
@@ -113,7 +120,7 @@ export function ItemDetail({
             title={item.starred ? '取消星标' : '标星收藏'}
           >
             <Star
-              size={17}
+              size={16}
               fill={item.starred ? '#18181B' : 'none'}
               color={item.starred ? '#18181B' : 'currentColor'}
             />
@@ -125,7 +132,7 @@ export function ItemDetail({
             aria-label="导出 Markdown"
             title="导出 Markdown"
           >
-            <Download size={17} />
+            <Download size={16} />
           </button>
           <button
             type="button"
@@ -138,48 +145,78 @@ export function ItemDetail({
             aria-label="删除资料"
             title="删除资料"
           >
-            <Trash2 size={17} />
+            <Trash2 size={16} />
           </button>
         </div>
       </header>
 
       <div className="detail-scroll">
-        <div className="detail-inner">
-          {/* Header & Tags */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="detail-sheet">
+          {/* LaTeX Monograph Title Block */}
+          <header className="latex-title-block">
             <h1 className="detail-heading">{item.title}</h1>
-            <div className="item-meta-row">
+            <div className="detail-meta-strip">
               {item.tags.map((tag) => (
-                <span key={tag} className="tag-chip">
+                <span key={tag} className="editorial-tag">
                   #{tag}
                 </span>
               ))}
               {cards.length > 0 && (
-                <span className="source-badge">
-                  <Layers size={12} /> {cards.length} 张闪卡
-                </span>
+                <button
+                  type="button"
+                  className="editorial-tag is-interactive"
+                  onClick={onJumpToReview}
+                >
+                  <Layers size={11} />
+                  <span>{cards.length} 张闪卡</span>
+                </button>
+              )}
+              {item.sourceUrl && (
+                <a
+                  href={item.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="editorial-tag is-interactive"
+                >
+                  <ExternalLink size={11} />
+                  <span>查看原文</span>
+                </a>
               )}
             </div>
-            {item.sourceUrl && (
-              <a
-                href={item.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="detail-source-link"
-              >
-                <ExternalLink size={13} />
-                <span>{item.sourceUrl}</span>
-              </a>
-            )}
-          </div>
+          </header>
 
-          {/* AI Template Transformation Studio */}
-          <section className="ai-studio-box" aria-label="AI 资料整理引擎">
-            <div className="ai-studio-head">
-              <div className="ai-studio-title">
-                <Sparkles size={15} />
-                <span>AI 整理模板引擎 · 一份资料可转为多种形态</span>
-              </div>
+          {/* Compact Editorial AI Studio Strip */}
+          <section className="ai-studio-strip" aria-label="AI 资料整理引擎">
+            <div className="ai-studio-top">
+              <span className="ai-studio-label">
+                <Sparkles size={13} />
+                <span>AI 模板整理</span>
+              </span>
+              {selectedTemplate && (
+                <button
+                  type="button"
+                  className="ai-run-pill"
+                  disabled={isBusy}
+                  onClick={() => onRunTemplate(item, selectedTemplate)}
+                >
+                  {isBusy ? (
+                    <>
+                      <Loader2 size={13} className="spin" />
+                      <span>整理中…</span>
+                    </>
+                  ) : generatedByTemplate.has(selectedTemplate.id) ? (
+                    <>
+                      <RotateCcw size={12} />
+                      <span>重新生成「{selectedTemplate.shortName}」</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={12} />
+                      <span>生成「{selectedTemplate.shortName}」</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
 
             <div className="template-grid">
@@ -194,6 +231,7 @@ export function ItemDetail({
                       existing ? 'generated' : ''
                     }`}
                     disabled={isBusy}
+                    title={tpl.description}
                     onClick={() => {
                       setSelectedTemplateId(tpl.id);
                       if (existing) {
@@ -201,7 +239,7 @@ export function ItemDetail({
                       }
                     }}
                   >
-                    {existing && <Check size={13} />}
+                    {existing && <Check size={12} />}
                     <span>{tpl.shortName || tpl.name}</span>
                   </button>
                 );
@@ -209,34 +247,7 @@ export function ItemDetail({
             </div>
 
             {selectedTemplate && (
-              <div className="ai-action-row">
-                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', flex: '1 1 220px' }}>
-                  {selectedTemplate.description}
-                </span>
-                <button
-                  type="button"
-                  className="primary-btn"
-                  disabled={isBusy}
-                  onClick={() => onRunTemplate(item, selectedTemplate)}
-                >
-                  {isBusy ? (
-                    <>
-                      <Loader2 size={16} className="spin" />
-                      <span>正在整理...</span>
-                    </>
-                  ) : generatedByTemplate.has(selectedTemplate.id) ? (
-                    <>
-                      <RotateCcw size={15} />
-                      <span>重新生成「{selectedTemplate.shortName}」</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={15} />
-                      <span>生成「{selectedTemplate.shortName}」</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              <div className="ai-studio-hint">{selectedTemplate.description}</div>
             )}
 
             {aiError && <div className="notice-banner error">{aiError}</div>}
@@ -263,7 +274,7 @@ export function ItemDetail({
               className={`output-tab ${activeTab === 'source' ? 'active' : ''}`}
               onClick={() => setActiveTab('source')}
             >
-              <FileText size={14} />
+              <FileText size={13} />
               <span>原始资料</span>
             </button>
           </div>
@@ -285,7 +296,13 @@ export function ItemDetail({
                 </div>
               )}
               <div className="raw-text-box">
-                {item.rawContent || '（该资料为图片/PDF 附件，可直接点击上方 AI 模板进行识别与整理）'}
+                {item.rawContent ? (
+                  <MarkdownView content={item.rawContent} />
+                ) : (
+                  <p className="latex-p">
+                    （该资料为图片或 PDF 附件，可直接点击上方 AI 模板进行识别与整理）
+                  </p>
+                )}
               </div>
             </div>
           ) : activeOutput.format === 'markdown' ? (
@@ -303,11 +320,17 @@ export function ItemDetail({
                     onClick={() => onToggleChecklist(activeOutput, entry.id)}
                   >
                     <span className="checklist-box">
-                      {entry.done && <Check size={13} strokeWidth={2.5} />}
+                      {entry.done && <Check size={12} strokeWidth={2.5} />}
                     </span>
                     <div style={{ flex: 1 }}>
-                      <div className="checklist-text">{entry.text}</div>
-                      {entry.note && <div className="checklist-note">{entry.note}</div>}
+                      <div className="checklist-text">
+                        <InlineRichText text={entry.text} />
+                      </div>
+                      {entry.note && (
+                        <div className="checklist-note">
+                          <InlineRichText text={entry.note} />
+                        </div>
+                      )}
                     </div>
                   </button>
                 ))}
@@ -320,10 +343,20 @@ export function ItemDetail({
                   <div key={i} className="term-card">
                     <div className="term-header">
                       <span className="term-word">{t.term}</span>
-                      {t.subtitle && <span className="term-sub">{t.subtitle}</span>}
+                      {t.subtitle && (
+                        <span className="term-sub">
+                          <InlineRichText text={t.subtitle} />
+                        </span>
+                      )}
                     </div>
-                    <div className="term-def">{t.definition}</div>
-                    {t.example && <div className="term-example">{t.example}</div>}
+                    <div className="term-def">
+                      <InlineRichText text={t.definition} />
+                    </div>
+                    {t.example && (
+                      <div className="term-example">
+                        <InlineRichText text={t.example} />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -345,7 +378,7 @@ export function ItemDetail({
                 {cards.length > 0 && (
                   <button type="button" className="secondary-btn" onClick={onJumpToReview}>
                     <Layers size={14} />
-                    <span>去复习页刷卡</span>
+                    <span>前往复习页刷卡</span>
                   </button>
                 )}
               </div>
@@ -353,9 +386,14 @@ export function ItemDetail({
                 {cards.map((c, idx) => (
                   <div key={c.id} className="flashcard-mini">
                     <div className="flashcard-mini-q">
-                      Q{idx + 1}. {c.front}
+                      <span className="card-num">0{idx + 1}</span>
+                      <span>
+                        <InlineRichText text={c.front} />
+                      </span>
                     </div>
-                    <div className="flashcard-mini-a">{c.back}</div>
+                    <div className="flashcard-mini-a">
+                      <MarkdownView content={c.back} />
+                    </div>
                   </div>
                 ))}
               </div>

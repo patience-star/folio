@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { CheckCircle2, Eye, ExternalLink, HelpCircle, RotateCcw } from 'lucide-react';
 import type { Flashcard, ReviewRating } from '../types';
 import { calculateSM2 } from '../lib/sm2';
+import { InlineRichText, MarkdownView } from './MarkdownView';
 
 interface ReviewViewProps {
   allCards: Flashcard[];
@@ -59,16 +60,12 @@ export function ReviewView({
       <div className="page-container">
         <div className="review-stats-bar">
           <div>
-            <h1 className="brand-title" style={{ fontSize: 22 }}>
-              每日间隔复习
-            </h1>
-            <p className="settings-desc" style={{ marginTop: 2 }}>
-              基于 SM-2 遗忘曲线 · 卡片库共 {allCards.length} 张
+            <h1 className="editorial-page-title">每日间隔复习</h1>
+            <p className="settings-desc" style={{ marginTop: 3 }}>
+              SM-2 遗忘曲线调度 · 题库共 {allCards.length} 张卡片
             </p>
           </div>
-          <span className="mode-chip">
-            待复习 {dueCards.length} 张
-          </span>
+          <span className="mode-chip">待复习 {dueCards.length}</span>
         </div>
 
         <div className="progress-track" aria-label="今日复习进度">
@@ -77,12 +74,12 @@ export function ReviewView({
 
         {!currentCard ? (
           <div className="settings-card empty-state" style={{ minHeight: 320 }}>
-            <CheckCircle2 size={36} strokeWidth={1.6} color="var(--ink-primary)" />
+            <CheckCircle2 size={36} strokeWidth={1.5} color="var(--ink-primary)" />
             <h3>{allCards.length === 0 ? '还没有复习闪卡' : '今日复习已全部清空'}</h3>
             <p>
               {allCards.length === 0
-                ? '去收集箱打开任意资料，点一下「问答复习闪卡」，AI 会自动帮你生成高质量复习题。'
-                : `太稳了！你已经完成了本轮所有到期卡片，系统会在快遗忘的临界点提醒你回来巩固。`}
+                ? '在收集箱打开任意资料，点一下「复习闪卡」，AI 会自动生成高质量复习卡片。'
+                : '本轮到期卡片已全部巩固完毕，系统会在下次即将遗忘的临界点提醒你回来。'}
             </p>
             {allCards.length > 0 && (
               <button
@@ -100,7 +97,7 @@ export function ReviewView({
             )}
           </div>
         ) : (
-          <>
+          <div className="study-card-stack">
             <article className="study-card">
               <div className="study-card-source">
                 <span
@@ -110,12 +107,12 @@ export function ReviewView({
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  来自：{currentCard.itemTitle}
+                  {currentCard.itemTitle}
                 </span>
                 <button
                   type="button"
                   className="icon-btn"
-                  style={{ minHeight: 30, padding: '0 8px', fontSize: 12 }}
+                  style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
                   onClick={() => onOpenItem(currentCard.itemId)}
                 >
                   <span>原资料</span>
@@ -123,12 +120,16 @@ export function ReviewView({
                 </button>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="study-card-front">{currentCard.front}</div>
+              <div className="study-card-body">
+                <div className="study-card-front">
+                  <InlineRichText text={currentCard.front} />
+                </div>
 
                 {currentCard.hint && !revealed && (
                   showHint ? (
-                    <div className="study-card-hint">提示：{currentCard.hint}</div>
+                    <div className="study-card-hint">
+                      提示：<InlineRichText text={currentCard.hint} />
+                    </div>
                   ) : (
                     <button
                       type="button"
@@ -143,7 +144,9 @@ export function ReviewView({
                 )}
 
                 {revealed && (
-                  <div className="study-card-back">{currentCard.back}</div>
+                  <div className="study-card-back">
+                    <MarkdownView content={currentCard.back} />
+                  </div>
                 )}
               </div>
 
@@ -155,12 +158,12 @@ export function ReviewView({
                   onClick={() => setRevealed(true)}
                 >
                   <Eye size={16} />
-                  <span>先在脑中回想，点击显示答案</span>
+                  <span>先在脑中回想，点击揭晓答案</span>
                 </button>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
-                    刚才回想起来有多顺畅？
+                    刚才回忆起来有多顺畅？
                   </div>
                   <div className="rating-grid">
                     {(
@@ -185,7 +188,7 @@ export function ReviewView({
                 </div>
               )}
             </article>
-          </>
+          </div>
         )}
       </div>
     </div>
