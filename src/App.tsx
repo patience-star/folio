@@ -53,6 +53,10 @@ import {
 import { calculateSM2 } from './lib/sm2';
 import { runCloudSync } from './lib/sync';
 import {
+  ensureInitialSampleIfEmpty,
+  importCuratedSampleHandout,
+} from './data/sampleDeck';
+import {
   applyTypography,
   FONT_PRESETS,
   loadTypographySettings,
@@ -200,6 +204,7 @@ export function App() {
   useEffect(() => {
     let active = true;
     initializeDatabase()
+      .then(() => ensureInitialSampleIfEmpty())
       .then(() => refreshAll())
       .then(() => {
         if (!active) return;
@@ -560,6 +565,16 @@ export function App() {
     await db.items.update(itemId, { ...patch, updatedAt: Date.now() });
     await refreshAll();
     scheduleAutoSync();
+  };
+
+  const handleImportSample = async () => {
+    const sample = await importCuratedSampleHandout();
+    await refreshAll();
+    setActiveTab('inbox');
+    setSelectedItemId(sample.id);
+    setMobileDetailOpen(true);
+    scheduleAutoSync();
+    showToast('已导入 2 页中文数学示例 PDF 讲义与 3 张复习闪卡');
   };
 
   const handleSaveNewItem = async (
@@ -1040,6 +1055,7 @@ export function App() {
             onTriggerSync={(override) => handleRunSync(override, false)}
             onAddTemplate={handleAddTemplate}
             onDeleteTemplate={handleDeleteTemplate}
+            onImportSample={handleImportSample}
             onDataChanged={async (msg) => {
               await refreshAll();
               showToast(msg);

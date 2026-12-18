@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   ClipboardCopy,
   Cloud,
@@ -48,6 +49,7 @@ interface SettingsViewProps {
   onTriggerSync: (overrideSettings?: SyncSettings) => Promise<void>;
   onAddTemplate: (tpl: AITemplate) => Promise<void>;
   onDeleteTemplate: (id: string) => Promise<void>;
+  onImportSample: () => Promise<void>;
   onDataChanged: (toastMessage: string) => Promise<void>;
 }
 
@@ -63,6 +65,7 @@ export function SettingsView({
   onTriggerSync,
   onAddTemplate,
   onDeleteTemplate,
+  onImportSample,
   onDataChanged,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<AISettings>(settings);
@@ -870,9 +873,17 @@ export function SettingsView({
               <Upload size={15} />
               <span>导入恢复备份</span>
             </button>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => void onImportSample()}
+            >
+              <BookOpen size={15} />
+              <span>导入示例 PDF 讲义</span>
+            </button>
           </div>
           <div style={{ fontSize: 12, color: 'var(--ink-muted)', paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}>
-            Folio v1.8.0 · MIT Open Source License · 类笔记+ 顺滑压感手写 PDF 批注 + 间隔复习
+            Folio v1.9.0 · MIT Open Source License · 类笔记+ 丝滑压感 PDF 批注 + 示例讲义
           </div>
         </section>
       </div>

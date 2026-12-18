@@ -3667,11 +3667,11 @@ html[data-theme='dark'] .note-highlight {
 .np-dock {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-radius: 16px;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
@@ -3685,22 +3685,22 @@ html[data-theme='dark'] .note-highlight {
 .np-dock-section {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .np-divider {
   width: 1px;
-  height: 20px;
+  height: 18px;
   background: var(--border-hairline);
   flex-shrink: 0;
-  margin: 0 2px;
+  margin: 0 1px;
 }
 
 .np-tool-btn {
-  min-height: 32px;
-  padding: 0 9px;
-  border-radius: 11px;
+  min-height: 30px;
+  padding: 0 7px;
+  border-radius: 10px;
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-secondary);
@@ -3723,8 +3723,8 @@ html[data-theme='dark'] .note-highlight {
 }
 
 .np-size-btn {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-full);
   display: inline-flex;
   align-items: center;
@@ -3748,21 +3748,21 @@ html[data-theme='dark'] .note-highlight {
 }
 
 .np-swatches {
-  gap: 5px;
+  gap: 4px;
   padding: 0 2px;
 }
 
 .np-chip-btn {
   min-height: 28px;
-  padding: 0 8px;
+  padding: 0 6px;
   border-radius: 9px;
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-secondary);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   white-space: nowrap;
   transition: all 0.14s ease;
 }
@@ -4050,6 +4050,28 @@ html[data-theme='dark'] .note-highlight {
   color: #9ca3af;
   font-size: 12px;
 }
+
+/* v1.9 Polish: Multi-Action Page Footer, Dark Elevation & Swatch Contrast */
+.np-page-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+html[data-theme='dark'] .np-page-sheet {
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme='dark'] .pdf-text-note {
+  background: rgba(255, 252, 235, 0.94);
+  border-color: rgba(24, 24, 27, 0.2);
+}
+
+.ink-swatch[aria-label='象牙白'] {
+  border-color: rgba(24, 24, 27, 0.28);
+}
+
 
 
 

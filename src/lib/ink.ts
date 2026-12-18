@@ -1,5 +1,5 @@
 import { getStroke, type StrokeOptions } from 'perfect-freehand';
-import type { InkPoint, InkStroke, InkTool } from '../types';
+import type { InkPoint, InkStroke, InkTool, TextNoteBox } from '../types';
 
 export interface InkToolbarState {
   tool: InkTool;
@@ -14,6 +14,8 @@ export interface InkToolbarState {
   straightLine: boolean;
 }
 
+const INK_TOOLBAR_STORAGE_KEY = 'folio.ink.toolbar.v1';
+
 export const DEFAULT_INK_TOOLBAR: InkToolbarState = {
   tool: 'fountain',
   penColor: '#1e293b',
@@ -23,6 +25,24 @@ export const DEFAULT_INK_TOOLBAR: InkToolbarState = {
   stylusOnly: false,
   straightLine: false,
 };
+
+export function loadInkToolbarState(): InkToolbarState {
+  try {
+    const raw = localStorage.getItem(INK_TOOLBAR_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_INK_TOOLBAR };
+    return { ...DEFAULT_INK_TOOLBAR, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_INK_TOOLBAR };
+  }
+}
+
+export function saveInkToolbarState(state: InkToolbarState): void {
+  try {
+    localStorage.setItem(INK_TOOLBAR_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export const PEN_PALETTE = [
   { id: 'ink', label: '深墨黑', value: '#1e293b' },
@@ -60,6 +80,40 @@ export function getNormalizedWidth(state: InkToolbarState): number {
   return PEN_WIDTHS[state.penSizeTier];
 }
 
+/**
+ * Gentle exponential moving average (EMA) filter over raw stylus samples
+ * to suppress capacitive-pen tremor while preserving crisp corners & real pressure transitions.
+ */
+function smoothPixelPoints(
+  points: InkPoint[],
+  width: number,
+  height: number
+): [number, number, number][] {
+  if (points.length <= 2) {
+    return points.map((pt) => [pt.x * width, pt.y * height, pt.p]);
+  }
+  const result: [number, number, number][] = [
+    [points[0].x * width, points[0].y * height, points[0].p],
+  ];
+  let sx = points[0].x * width;
+  let sy = points[0].y * height;
+  let sp = points[0].p;
+  const alpha = 0.62;
+
+  for (let i = 1; i < points.length - 1; i++) {
+    const px = points[i].x * width;
+    const py = points[i].y * height;
+    const pp = points[i].p;
+    sx = sx + (px - sx) * alpha;
+    sy = sy + (py - sy) * alpha;
+    sp = sp + (pp - sp) * 0.55;
+    result.push([sx, sy, sp]);
+  }
+  const last = points[points.length - 1];
+  result.push([last.x * width, last.y * height, last.p]);
+  return result;
+}
+
 function getSvgPathFromStroke(outlinePoints: number[][]): string {
   const len = outlinePoints.length;
   if (!len) return '';
@@ -68,7 +122,13 @@ function getSvgPathFromStroke(outlinePoints: number[][]): string {
   const p0 = outlinePoints[0];
   const p1 = outlinePoints[1] || p0;
   d.push('M', p0[0].toFixed(2), p0[1].toFixed(2));
-  d.push('Q', p0[0].toFixed(2), p0[1].toFixed(2), ((p0[0] + p1[0]) / 2).toFixed(2), ((p0[1] + p1[1]) / 2).toFixed(2));
+  d.push(
+    'Q',
+    p0[0].toFixed(2),
+    p0[1].toFixed(2),
+    ((p0[0] + p1[0]) / 2).toFixed(2),
+    ((p0[1] + p1[1]) / 2).toFixed(2)
+  );
 
   for (let i = 1; i < len; i++) {
     const curr = outlinePoints[i];
@@ -87,7 +147,7 @@ function getSvgPathFromStroke(outlinePoints: number[][]): string {
 
 /**
  * Render a single vector InkStroke with natural variable-width calligraphy/gel/highlighter
- * fidelity using perfect-freehand filled outline polygons.
+ * fidelity using EMA-smoothed points + perfect-freehand filled outline polygons.
  */
 export function renderInkStroke(
   ctx: CanvasRenderingContext2D,
@@ -125,20 +185,15 @@ export function renderInkStroke(
     return;
   }
 
-  // Convert normalized points to pixel space for perfect-freehand
-  const pixelPoints: [number, number, number][] = stroke.points.map((pt) => [
-    pt.x * width,
-    pt.y * height,
-    pt.p,
-  ]);
+  const pixelPoints = smoothPixelPoints(stroke.points, width, height);
 
   let options: StrokeOptions;
   if (style === 'highlighter') {
     options = {
       size: sizePx,
       thinning: 0,
-      smoothing: 0.55,
-      streamline: 0.68,
+      smoothing: 0.58,
+      streamline: 0.7,
       simulatePressure: false,
       easing: (t) => t,
       start: { cap: true, taper: 0 },
@@ -148,8 +203,8 @@ export function renderInkStroke(
     options = {
       size: sizePx * 1.15,
       thinning: 0.24,
-      smoothing: 0.62,
-      streamline: 0.56,
+      smoothing: 0.65,
+      streamline: 0.6,
       simulatePressure: stroke.simulatedPressure ?? true,
       start: { cap: true, taper: Math.min(12, sizePx * 2.2) },
       end: { cap: true, taper: Math.min(14, sizePx * 2.5) },
@@ -159,8 +214,8 @@ export function renderInkStroke(
     options = {
       size: sizePx * 1.38,
       thinning: 0.62,
-      smoothing: 0.64,
-      streamline: 0.58,
+      smoothing: 0.68,
+      streamline: 0.62,
       simulatePressure: stroke.simulatedPressure ?? true,
       easing: (t) => Math.sin((t * Math.PI) / 2),
       start: { cap: true, taper: Math.min(22, sizePx * 4.5) },
@@ -186,6 +241,113 @@ export function renderInkStroke(
 
   ctx.fill(new Path2D(pathData));
   ctx.restore();
+}
+
+/**
+ * Composite a PDF canvas or Image element together with its ink strokes & text boxes
+ * into a downloadable high-DPI PNG image for instant sharing.
+ */
+export function exportAnnotatedPageToPng(
+  sourceEl: HTMLCanvasElement | HTMLImageElement | null,
+  strokes: InkStroke[],
+  textBoxes: TextNoteBox[],
+  fileName: string,
+  fallbackBg: 'white' | 'lined' | 'grid' | 'dotted' = 'white'
+): void {
+  const out = document.createElement('canvas');
+  let w = 1240;
+  let h = 1754;
+
+  if (sourceEl instanceof HTMLCanvasElement && sourceEl.width > 0 && sourceEl.height > 0) {
+    w = sourceEl.width;
+    h = sourceEl.height;
+  } else if (sourceEl instanceof HTMLImageElement && sourceEl.naturalWidth > 0) {
+    w = sourceEl.naturalWidth;
+    h = sourceEl.naturalHeight;
+  }
+
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d');
+  if (!ctx) return;
+
+  ctx.fillStyle = '#FFFEFB';
+  ctx.fillRect(0, 0, w, h);
+
+  if (sourceEl) {
+    ctx.drawImage(sourceEl, 0, 0, w, h);
+  } else if (fallbackBg === 'lined') {
+    ctx.strokeStyle = 'rgba(148,163,184,0.32)';
+    ctx.lineWidth = 1.5;
+    for (let y = 64; y < h; y += 56) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+  } else if (fallbackBg === 'grid') {
+    ctx.strokeStyle = 'rgba(148,163,184,0.24)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < w; x += 42) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let y = 0; y < h; y += 42) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+  } else if (fallbackBg === 'dotted') {
+    ctx.fillStyle = 'rgba(100,116,139,0.4)';
+    for (let x = 28; x < w; x += 38) {
+      for (let y = 28; y < h; y += 38) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  for (const st of strokes) {
+    renderInkStroke(ctx, st, w, h, false);
+  }
+
+  // Render on-page text boxes cleanly onto exported PNG
+  const fontScale = w / 760;
+  for (const box of textBoxes) {
+    if (!box.text.trim()) continue;
+    const bx = box.x * w;
+    const by = box.y * h;
+    const fs = Math.round((box.fontSize || 15) * fontScale);
+    ctx.save();
+    ctx.font = `500 ${fs}px -apple-system, "PingFang SC", "Noto Sans SC", sans-serif`;
+    const lines = box.text.replace(/\$/g, '').split('\n');
+    const padX = Math.round(12 * fontScale);
+    const padY = Math.round(8 * fontScale);
+    const lineH = Math.round(fs * 1.45);
+    const maxW = Math.max(...lines.map((l) => ctx.measureText(l).width), 80 * fontScale);
+    const boxW = Math.min(w - bx - 16, maxW + padX * 2);
+    const boxH = lines.length * lineH + padY * 2;
+    ctx.fillStyle = 'rgba(255, 253, 240, 0.92)';
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.16)';
+    ctx.lineWidth = Math.max(1, fontScale);
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeRect(bx, by, boxW, boxH);
+    ctx.fillStyle = box.color || '#1e293b';
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, bx + padX, by + padY + fs + idx * lineH, boxW - padX * 2);
+    });
+    ctx.restore();
+  }
+
+  const url = out.toDataURL('image/png');
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
+  a.click();
 }
 
 /**

@@ -54,6 +54,7 @@ export function InkPageOverlay({
 
   const activePointerIdRef = useRef<number | null>(null);
   const activeStrokeRef = useRef<InkStroke | null>(null);
+  const eraserPosRef = useRef<InkPoint | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const erasedDuringDragRef = useRef(false);
@@ -135,7 +136,7 @@ export function InkPageOverlay({
     }
   }, [strokes, size, isDarkSurface]);
 
-  // Imperative live stroke painter (zero React re-renders during writing!)
+  // Imperative live stroke & eraser-ring painter (zero React re-renders during writing!)
   const paintLiveStrokeNow = useCallback(() => {
     rafIdRef.current = null;
     const liveCanvas = liveCanvasRef.current;
@@ -152,6 +153,19 @@ export function InkPageOverlay({
     const st = activeStrokeRef.current;
     if (st) {
       renderInkStroke(ctx, st, w, h, isDarkSurface());
+    }
+
+    const er = eraserPosRef.current;
+    if (er) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(er.x * w, er.y * h, Math.max(12, w * 0.02), 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+      ctx.strokeStyle = 'rgba(220, 38, 38, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     }
   }, [isDarkSurface]);
 
@@ -278,6 +292,8 @@ export function InkPageOverlay({
 
     if (effectiveTool === 'eraser') {
       erasedDuringDragRef.current = false;
+      eraserPosRef.current = pt;
+      scheduleLivePaint();
       eraseAt(pt);
       return;
     }
@@ -324,8 +340,11 @@ export function InkPageOverlay({
     if (!activeStrokeRef.current) {
       // Eraser drag
       for (const sample of samples) {
-        eraseAt(toNormalized(sample.clientX, sample.clientY, sample.pressure, isPen, rect));
+        const pt = toNormalized(sample.clientX, sample.clientY, sample.pressure, isPen, rect);
+        eraserPosRef.current = pt;
+        eraseAt(pt);
       }
+      scheduleLivePaint();
       return;
     }
 
@@ -364,6 +383,7 @@ export function InkPageOverlay({
   const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (activePointerIdRef.current !== e.pointerId) return;
     activePointerIdRef.current = null;
+    eraserPosRef.current = null;
     clearHoldTimer();
 
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {

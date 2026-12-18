@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Download,
+  Eraser,
   FilePlus2,
   FileText,
+  ImageDown,
   Loader2,
   Trash2,
   ZoomIn,
@@ -15,7 +19,7 @@ import type {
   PaperTemplate,
   TextNoteBox,
 } from '../types';
-import type { InkToolbarState } from '../lib/ink';
+import { exportAnnotatedPageToPng, type InkToolbarState } from '../lib/ink';
 import { formatFileSize } from '../lib/media';
 import { InkPageOverlay } from './InkPageOverlay';
 
@@ -34,11 +38,14 @@ interface PdfDocLike {
 
 interface PdfPageCanvasProps {
   pdfDoc: PdfDocLike;
+  fileName: string;
   pageNumber: number;
   targetWidth: number;
   zoom: number;
   layer?: AnnotationLayer;
   toolbar: InkToolbarState;
+  registerPageEl: (pageNumber: number, el: HTMLDivElement | null) => void;
+  onBecomeVisiblePage: (pageNumber: number) => void;
   onCommitLayer: (
     targetKey: string,
     nextStrokes: InkStroke[],
@@ -49,11 +56,14 @@ interface PdfPageCanvasProps {
 
 function PdfPageCard({
   pdfDoc,
+  fileName,
   pageNumber,
   targetWidth,
   zoom,
   layer,
   toolbar,
+  registerPageEl,
+  onBecomeVisiblePage,
   onCommitLayer,
   onInsertAfter,
 }: PdfPageCanvasProps) {
@@ -63,6 +73,11 @@ function PdfPageCard({
 
   const cardRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    registerPageEl(pageNumber, cardRef.current);
+    return () => registerPageEl(pageNumber, null);
+  }, [pageNumber, registerPageEl]);
 
   // Lazy-activate pages within 700px of viewport for buttery smooth scrolling on large PDFs
   useEffect(() => {
@@ -80,6 +95,22 @@ function PdfPageCard({
     io.observe(el);
     return () => io.disconnect();
   }, [visible]);
+
+  // Track active reading page for live header indicator
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          onBecomeVisiblePage(pageNumber);
+        }
+      },
+      { threshold: 0.45 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [pageNumber, onBecomeVisiblePage]);
 
   useEffect(() => {
     if (!visible || !canvasRef.current) return;
@@ -138,6 +169,8 @@ function PdfPageCard({
   const textBoxes = layer?.textBoxes || [];
   const markCount = strokes.length + textBoxes.length;
 
+  const baseName = fileName.replace(/\.pdf$/i, '').slice(0, 32);
+
   return (
     <div className="np-page-unit" ref={cardRef}>
       <div className="np-page-sheet">
@@ -161,48 +194,85 @@ function PdfPageCard({
         </InkPageOverlay>
       </div>
 
-      {/* Subtle page footer + Notes+-style insert blank note page trigger */}
+      {/* Subtle page footer: page info + export PNG + clear page + insert study note page */}
       <div className="np-page-footer">
         <span className="np-page-num">
           第 {pageNumber} 页{markCount > 0 ? ` · ${markCount} 处批注` : ''}
         </span>
 
-        <div className="np-insert-anchor">
-          <button
-            type="button"
-            className="np-insert-btn"
-            onClick={() => setInsertMenuOpen((v) => !v)}
-            title="在此页后插入一页空白/横线/点阵笔记纸（像笔记+一样扩展推导）"
-          >
-            <FilePlus2 size={12} />
-            <span>插入笔记页</span>
-          </button>
-
-          {insertMenuOpen && (
-            <div className="np-insert-menu" role="menu">
-              {(
-                [
-                  ['lined', '横线纸'],
-                  ['dotted', '点阵纸'],
-                  ['grid', '方格纸'],
-                  ['blank', '纯白纸'],
-                ] as const
-              ).map(([tpl, label]) => (
-                <button
-                  key={tpl}
-                  type="button"
-                  role="menuitem"
-                  className="np-insert-opt"
-                  onClick={() => {
-                    onInsertAfter(pageNumber, tpl);
-                    setInsertMenuOpen(false);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+        <div className="np-page-footer-actions">
+          {rendered && (
+            <button
+              type="button"
+              className="np-insert-btn"
+              onClick={() =>
+                exportAnnotatedPageToPng(
+                  canvasRef.current,
+                  strokes,
+                  textBoxes,
+                  `${baseName}-第${pageNumber}页批注.png`
+                )
+              }
+              title="将本页 PDF 与手写批注合成为高清 PNG 保存"
+            >
+              <ImageDown size={12} />
+              <span>存批注图</span>
+            </button>
           )}
+
+          {markCount > 0 && (
+            <button
+              type="button"
+              className="np-insert-btn is-danger"
+              onClick={() => {
+                if (window.confirm(`清空第 ${pageNumber} 页的全部手写与文字批注？`)) {
+                  onCommitLayer(targetKey, [], []);
+                }
+              }}
+              title="清空本页全部批注"
+            >
+              <Eraser size={12} />
+              <span>清空本页</span>
+            </button>
+          )}
+
+          <div className="np-insert-anchor">
+            <button
+              type="button"
+              className="np-insert-btn"
+              onClick={() => setInsertMenuOpen((v) => !v)}
+              title="在此页后插入一页空白/横线/点阵笔记纸（像笔记+一样扩展推导）"
+            >
+              <FilePlus2 size={12} />
+              <span>插入笔记页</span>
+            </button>
+
+            {insertMenuOpen && (
+              <div className="np-insert-menu" role="menu">
+                {(
+                  [
+                    ['lined', '横线纸'],
+                    ['dotted', '点阵纸'],
+                    ['grid', '方格纸'],
+                    ['blank', '纯白纸'],
+                  ] as const
+                ).map(([tpl, label]) => (
+                  <button
+                    key={tpl}
+                    type="button"
+                    role="menuitem"
+                    className="np-insert-opt"
+                    onClick={() => {
+                      onInsertAfter(pageNumber, tpl);
+                      setInsertMenuOpen(false);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -229,8 +299,8 @@ interface PdfAnnotatorProps {
 /**
  * Notes+ (笔记+) style continuous vertical multi-page PDF workspace:
  * - Renders all PDF pages smoothly in a continuous paper stack (lazy via IntersectionObserver)
- * - Supports inserting lined / dotted / grid / blank study note pages right between PDF pages
- * - Shares a single unified floating NotesPlusToolbar with zero-latency stylus ink & text boxes
+ * - Live active page tracker + quick jump pager (上一页 / 第 X / N 页 / 下一页)
+ * - Supports exporting any annotated page as high-DPI PNG, clearing a single page, and inserting lined/dotted/grid/blank note pages
  */
 export function PdfAnnotator({
   blob,
@@ -246,12 +316,32 @@ export function PdfAnnotator({
 }: PdfAnnotatorProps) {
   const [pdfDoc, setPdfDoc] = useState<PdfDocLike | null>(null);
   const [numPages, setNumPages] = useState(0);
+  const [activePage, setActivePage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [stageWidth, setStageWidth] = useState(760);
   const [loadingDoc, setLoadingDoc] = useState(true);
   const [error, setError] = useState('');
 
   const viewportRef = useRef<HTMLDivElement>(null);
+  const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+
+  const registerPageEl = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
+    if (el) {
+      pageElsRef.current.set(pageNumber, el);
+    } else {
+      pageElsRef.current.delete(pageNumber);
+    }
+  }, []);
+
+  const jumpToPage = (targetPage: number) => {
+    if (numPages <= 0) return;
+    const clamped = Math.max(1, Math.min(numPages, targetPage));
+    setActivePage(clamped);
+    const el = pageElsRef.current.get(clamped);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   // Track container width for crisp responsive page fitting
   useEffect(() => {
@@ -292,6 +382,7 @@ export function PdfAnnotator({
         loadedDoc = doc;
         setPdfDoc(doc);
         setNumPages(doc.numPages);
+        setActivePage(1);
         setError('');
       } catch (err) {
         if (active) {
@@ -317,23 +408,47 @@ export function PdfAnnotator({
   }, [blob]);
 
   const pageNumbers = Array.from({ length: numPages }, (_, i) => i + 1);
+  const baseName = fileName.replace(/\.pdf$/i, '').slice(0, 32);
 
   return (
     <section className="np-pdf-workspace" aria-label={`PDF 笔记工作台：${fileName}`}>
-      {/* Slim Header Bar: filename, page count, zoom, download */}
+      {/* Slim Header Bar: filename, quick page jump, zoom, download */}
       <div className="pdf-reader-bar">
         <div className="attachment-file-meta">
           <FileText size={15} />
           <span className="attachment-file-name" title={fileName}>
             {fileName}
           </span>
-          <span className="attachment-file-size">
-            {numPages > 0 ? `共 ${numPages} 页 · ` : ''}
-            {formatFileSize(sizeBytes)}
-          </span>
+          <span className="attachment-file-size">{formatFileSize(sizeBytes)}</span>
         </div>
 
         <div className="pdf-controls">
+          {numPages > 0 && (
+            <div className="pdf-pager" aria-label="PDF 页码导航">
+              <button
+                type="button"
+                className="ink-icon-btn"
+                disabled={activePage <= 1}
+                onClick={() => jumpToPage(activePage - 1)}
+                aria-label="上一页"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <span className="pdf-page-indicator">
+                {activePage} / {numPages}
+              </span>
+              <button
+                type="button"
+                className="ink-icon-btn"
+                disabled={activePage >= numPages}
+                onClick={() => jumpToPage(activePage + 1)}
+                aria-label="下一页"
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          )}
+
           <div className="pdf-zoom-group">
             <button
               type="button"
@@ -386,11 +501,14 @@ export function PdfAnnotator({
               <div key={`pdf-group-${pageNum}`} className="np-page-group">
                 <PdfPageCard
                   pdfDoc={pdfDoc}
+                  fileName={fileName}
                   pageNumber={pageNum}
                   targetWidth={stageWidth}
                   zoom={zoom}
                   layer={layersByKey[`pdf:page-${pageNum}`]}
                   toolbar={toolbar}
+                  registerPageEl={registerPageEl}
+                  onBecomeVisiblePage={setActivePage}
                   onCommitLayer={onCommitLayer}
                   onInsertAfter={onInsertPage}
                 />
@@ -398,6 +516,9 @@ export function PdfAnnotator({
                 {extraAfter.map((extra) => {
                   const extraKey = `extra:${extra.id}`;
                   const extraLayer = layersByKey[extraKey];
+                  const extraStrokes = extraLayer?.strokes || [];
+                  const extraBoxes = extraLayer?.textBoxes || [];
+                  const extraMarks = extraStrokes.length + extraBoxes.length;
                   const pageW = Math.round(stageWidth * zoom);
                   const pageH = Math.round(pageW * 1.414);
                   return (
@@ -405,8 +526,8 @@ export function PdfAnnotator({
                       <div className="np-page-sheet">
                         <InkPageOverlay
                           targetKey={extraKey}
-                          strokes={extraLayer?.strokes || []}
-                          textBoxes={extraLayer?.textBoxes || []}
+                          strokes={extraStrokes}
+                          textBoxes={extraBoxes}
                           toolbar={toolbar}
                           lightPaper
                           onCommitLayer={onCommitLayer}
@@ -421,16 +542,37 @@ export function PdfAnnotator({
                       <div className="np-page-footer">
                         <span className="np-page-num">
                           插入笔记页（{extra.template === 'lined' ? '横线' : extra.template === 'dotted' ? '点阵' : extra.template === 'grid' ? '方格' : '纯白'}）
+                          {extraMarks > 0 ? ` · ${extraMarks} 处笔迹` : ''}
                         </span>
-                        <button
-                          type="button"
-                          className="np-insert-btn is-danger"
-                          onClick={() => onDeleteInsertedPage(extra.id)}
-                          title="删除此插入笔记页"
-                        >
-                          <Trash2 size={12} />
-                          <span>删除此页</span>
-                        </button>
+                        <div className="np-page-footer-actions">
+                          {extraMarks > 0 && (
+                            <button
+                              type="button"
+                              className="np-insert-btn"
+                              onClick={() =>
+                                exportAnnotatedPageToPng(
+                                  null,
+                                  extraStrokes,
+                                  extraBoxes,
+                                  `${baseName}-插页笔记.png`,
+                                  extra.template === 'blank' ? 'white' : extra.template
+                                )
+                              }
+                            >
+                              <ImageDown size={12} />
+                              <span>存笔记图</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="np-insert-btn is-danger"
+                            onClick={() => onDeleteInsertedPage(extra.id)}
+                            title="删除此插入笔记页"
+                          >
+                            <Trash2 size={12} />
+                            <span>删除此页</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );

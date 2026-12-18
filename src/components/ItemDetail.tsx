@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FilePlus2,
   FileText,
+  ImageDown,
   Layers,
   Loader2,
   MessageCircleQuestion,
@@ -26,13 +27,19 @@ import type {
   AnnotationLayer,
   Flashcard,
   InkStroke,
+  InkTool,
   InsertedPage,
   PaperTemplate,
   StudyItem,
   StudyOutput,
   TextNoteBox,
 } from '../types';
-import { DEFAULT_INK_TOOLBAR, type InkToolbarState } from '../lib/ink';
+import {
+  exportAnnotatedPageToPng,
+  loadInkToolbarState,
+  saveInkToolbarState,
+  type InkToolbarState,
+} from '../lib/ink';
 import { InlineRichText, MarkdownView } from './MarkdownView';
 import { NotesPlusToolbar } from './NotesPlusToolbar';
 import { InkPageOverlay } from './InkPageOverlay';
@@ -89,6 +96,15 @@ interface HistorySnapshot {
   nextTextBoxes: TextNoteBox[];
 }
 
+const KEY_TO_TOOL: Record<string, InkTool> = {
+  '1': 'hand',
+  '2': 'fountain',
+  '3': 'pen',
+  '4': 'highlighter',
+  '5': 'text',
+  '6': 'eraser',
+};
+
 export function ItemDetail({
   item,
   outputs,
@@ -118,7 +134,12 @@ export function ItemDetail({
   const [tabPref, setTabPref] = useState<{ itemId: string; outputCount: number; tab: string } | null>(
     null
   );
-  const [toolbar, setToolbar] = useState<InkToolbarState>(DEFAULT_INK_TOOLBAR);
+  const [toolbar, setToolbar] = useState<InkToolbarState>(() => loadInkToolbarState());
+
+  const handleToolbarChange = useCallback((next: InkToolbarState) => {
+    setToolbar(next);
+    saveInkToolbarState(next);
+  }, []);
 
   // Per-item undo / redo history stack
   const [history, setHistory] = useState<{
@@ -354,18 +375,29 @@ export function ItemDetail({
     void persistLayer(next.targetKey, next.nextStrokes, next.nextTextBoxes);
   }, [item.id, itemHistory, persistLayer]);
 
-  // Keyboard shortcuts Ctrl/Cmd+Z & Ctrl/Cmd+Shift+Z for tablet keyboards / desktop
+  // Keyboard shortcuts: Ctrl/Cmd+Z undo/redo & keys 1-6 switch pen tools
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         e.preventDefault();
         if (e.shiftKey) {
           handleRedo();
         } else {
           handleUndo();
         }
+        return;
+      }
+
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && KEY_TO_TOOL[e.key]) {
+        const nextTool = KEY_TO_TOOL[e.key];
+        setToolbar((prev) => {
+          const next = { ...prev, tool: nextTool };
+          saveInkToolbarState(next);
+          return next;
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -539,7 +571,7 @@ export function ItemDetail({
         <div className="np-dock-sticky">
           <NotesPlusToolbar
             state={toolbar}
-            onChange={setToolbar}
+            onChange={handleToolbarChange}
             canUndo={itemHistory.undo.length > 0}
             canRedo={itemHistory.redo.length > 0}
             onUndo={handleUndo}
@@ -778,39 +810,112 @@ export function ItemDetail({
                 />
               ))}
 
-              {/* 2. Single / Multi-Image Continuous Notes+ Stack */}
+              {/* 2. Single / Multi-Image Continuous Notes+ Stack (with PNG export & inserted derivation pages) */}
               {imageAttachments.length > 0 && (
                 <div className="np-paper-stream is-image-stream">
                   {imageAttachments.map((img, idx) => {
                     const imgKey = `img:${img.id}`;
                     const layer = layersByKey[imgKey];
-                    const marks = (layer?.strokes.length || 0) + (layer?.textBoxes?.length || 0);
+                    const imgStrokes = layer?.strokes || [];
+                    const imgBoxes = layer?.textBoxes || [];
+                    const marks = imgStrokes.length + imgBoxes.length;
+                    const extraAfterImg = (item.insertedPages || []).filter(
+                      (p) => p.afterPdfPage === idx + 1
+                    );
                     return (
-                      <div key={img.id} className="np-page-unit">
-                        <div className="np-page-sheet">
-                          <InkPageOverlay
-                            targetKey={imgKey}
-                            strokes={layer?.strokes || []}
-                            textBoxes={layer?.textBoxes || []}
-                            toolbar={toolbar}
-                            lightPaper
-                            onCommitLayer={handleCommitLayer}
-                          >
-                            <img
-                              src={img.src}
-                              alt={img.name || `图 ${idx + 1}`}
-                              className="annotatable-image"
-                              draggable={false}
-                            />
-                          </InkPageOverlay>
+                      <div key={img.id} className="np-page-group">
+                        <div className="np-page-unit">
+                          <div className="np-page-sheet">
+                            <InkPageOverlay
+                              targetKey={imgKey}
+                              strokes={imgStrokes}
+                              textBoxes={imgBoxes}
+                              toolbar={toolbar}
+                              lightPaper
+                              onCommitLayer={handleCommitLayer}
+                            >
+                              <img
+                                id={`annot-img-${img.id}`}
+                                src={img.src}
+                                alt={img.name || `图 ${idx + 1}`}
+                                className="annotatable-image"
+                                draggable={false}
+                              />
+                            </InkPageOverlay>
+                          </div>
+                          <div className="np-page-footer">
+                            <span className="np-page-num">
+                              {imageAttachments.length > 1 ? `图 ${idx + 1} · ` : ''}
+                              {img.name}
+                              {marks > 0 ? ` · ${marks} 处批注` : ''}
+                            </span>
+                            <div className="np-page-footer-actions">
+                              <button
+                                type="button"
+                                className="np-insert-btn"
+                                onClick={() => {
+                                  const imgEl = document.getElementById(
+                                    `annot-img-${img.id}`
+                                  ) as HTMLImageElement | null;
+                                  exportAnnotatedPageToPng(
+                                    imgEl,
+                                    imgStrokes,
+                                    imgBoxes,
+                                    `${item.title.slice(0, 24)}-图${idx + 1}批注.png`
+                                  );
+                                }}
+                                title="将图片与手写批注合成为高清 PNG 下载"
+                              >
+                                <ImageDown size={12} />
+                                <span>存批注图</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="np-insert-btn"
+                                onClick={() => void handleInsertPage(idx + 1, 'lined')}
+                                title="在这张图下方插入横线演算纸继续解题推导"
+                              >
+                                <FilePlus2 size={12} />
+                                <span>插入笔记页</span>
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                        <div className="np-page-footer">
-                          <span className="np-page-num">
-                            {imageAttachments.length > 1 ? `图 ${idx + 1} · ` : ''}
-                            {img.name}
-                            {marks > 0 ? ` · ${marks} 处批注` : ''}
-                          </span>
-                        </div>
+
+                        {extraAfterImg.map((extra) => {
+                          const extraKey = `extra:${extra.id}`;
+                          const extraLayer = layersByKey[extraKey];
+                          return (
+                            <div key={extra.id} className="np-page-unit">
+                              <div className="np-page-sheet">
+                                <InkPageOverlay
+                                  targetKey={extraKey}
+                                  strokes={extraLayer?.strokes || []}
+                                  textBoxes={extraLayer?.textBoxes || []}
+                                  toolbar={toolbar}
+                                  lightPaper
+                                  onCommitLayer={handleCommitLayer}
+                                >
+                                  <div
+                                    className={`np-blank-paper is-${extra.template} is-responsive-a4`}
+                                    aria-label="插入的横线笔记纸"
+                                  />
+                                </InkPageOverlay>
+                              </div>
+                              <div className="np-page-footer">
+                                <span className="np-page-num">插入笔记页（横线）</span>
+                                <button
+                                  type="button"
+                                  className="np-insert-btn is-danger"
+                                  onClick={() => void handleDeleteInsertedPage(extra.id)}
+                                >
+                                  <Trash2 size={12} />
+                                  <span>删除此页</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     );
                   })}

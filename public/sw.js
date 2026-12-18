@@ -1,4 +1,4 @@
-const CACHE_NAME = 'folio-cache-v18';
+const CACHE_NAME = 'folio-cache-v19';
 const SHARE_CACHE_NAME = 'folio-share-inbox';
 const CORE_ASSETS = [
   './',
