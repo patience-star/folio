@@ -657,7 +657,7 @@ export function CaptureModal({
                 <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                   {processingMsg ||
                     docFile?.summaryInfo ||
-                    'PDF 最高解析 120 页；支持 .docx / .pptx / .epub / .md / .txt / 源码，原件存入本地大附件库'}
+                    'PDF 完整原件直存本地（可全页浏览与手写批注）；同时支持 .docx / .pptx / .epub / .md / 代码'}
                 </span>
               </button>
             </div>

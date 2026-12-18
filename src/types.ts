@@ -35,7 +35,10 @@ export interface MediaBlobRecord {
   name: string;
   mimeType: string;
   sizeBytes: number;
+  /** Reconstructed Blob for runtime usage (always populated by getMediaBlobsForItem) */
   blob: Blob;
+  /** Raw ArrayBuffer persisted to IndexedDB for 100% WebKit / iPadOS / iOS Safari compatibility */
+  data?: ArrayBuffer;
   createdAt: number;
 }
 

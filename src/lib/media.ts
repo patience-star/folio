@@ -1,3 +1,5 @@
+import { loadPdfDocument, type PdfDocLike } from './pdfLoader';
+
 export const MAX_UPLOAD_MB = 100;
 export const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 export const MAX_IMAGES_PER_ITEM = 10;
@@ -97,10 +99,10 @@ export async function processDocumentFile(
   const sizeLabel = formatFileSize(file.size);
 
   if (ext === 'pdf' || file.type === 'application/pdf') {
-    const { text, pageCount, parsedPages } = await extractPdfText(file, 120, onProgress);
+    const { text, pageCount, parsedPages } = await extractPdfText(file, 40, onProgress);
     const summaryInfo = text
-      ? `PDF · ${sizeLabel} · 已解析 ${parsedPages}/${pageCount} 页文本（原件已存本地大附件库）`
-      : `PDF · ${sizeLabel} · ${pageCount || '?'} 页（扫描件将直接交给多模态 AI 识别）`;
+      ? `PDF · ${sizeLabel} · 已提取 ${parsedPages}/${pageCount} 页文本（完整原件已存本地大附件库，可全页手写批注）`
+      : `PDF · ${sizeLabel} · ${pageCount ? `共 ${pageCount} 页` : '原件已就绪'}（可直接全页手写批注或交给多模态 AI 识别）`;
     return {
       extractedText: text.slice(0, MAX_EXTRACTED_CHARS),
       summaryInfo,
@@ -171,33 +173,33 @@ export async function processDocumentFile(
 
 async function extractPdfText(
   file: File,
-  maxPages = 120,
+  maxPages = 40,
   onProgress?: (msg: string) => void
 ): Promise<{ text: string; pageCount: number; parsedPages: number }> {
   const arrayBuffer = await file.arrayBuffer();
+  let pdf: PdfDocLike | null = null;
   try {
-    const pdfjsLib = await import('pdfjs-dist');
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-      'pdfjs-dist/build/pdf.worker.min.mjs',
-      import.meta.url
-    ).toString();
-    const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer.slice(0) });
-    const pdf = await loadingTask.promise;
+    pdf = await loadPdfDocument(arrayBuffer, {
+      timeoutMs: 12000,
+      onStatus: onProgress,
+    });
     const pageCount = pdf.numPages;
     const limit = Math.min(pageCount, maxPages);
 
     const pages: string[] = [];
     let totalChars = 0;
     let parsedPages = 0;
+    const deadline = Date.now() + 8000;
 
     for (let i = 1; i <= limit; i++) {
+      if (i > 1 && Date.now() > deadline) break;
       if (i === 1 || i % 5 === 0 || i === limit) {
-        onProgress?.(`正在解析 PDF 第 ${i}/${limit} 页…`);
+        onProgress?.(`正在提取 PDF 文本（第 ${i}/${limit} 页）…`);
       }
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
       const pageText = content.items
-        .map((it) => ('str' in it ? it.str : ''))
+        .map((it) => (typeof it.str === 'string' ? it.str : ''))
         .join(' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -210,12 +212,16 @@ async function extractPdfText(
     }
 
     let text = pages.join('\n\n');
-    if (pageCount > parsedPages) {
-      text += `\n\n（全文共 ${pageCount} 页，已提取前 ${parsedPages} 页文本）`;
+    if (pageCount > parsedPages && text) {
+      text += `\n\n（全文共 ${pageCount} 页，已快速提取前 ${parsedPages} 页文本；原件完整保留可全页浏览批注）`;
     }
     return { text, pageCount, parsedPages };
   } catch {
     return { text: '', pageCount: 0, parsedPages: 0 };
+  } finally {
+    if (pdf && typeof pdf.destroy === 'function') {
+      void pdf.destroy().catch(() => {});
+    }
   }
 }
 

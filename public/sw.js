@@ -1,4 +1,4 @@
-const CACHE_NAME = 'folio-cache-v19';
+const CACHE_NAME = 'folio-cache-v20';
 const SHARE_CACHE_NAME = 'folio-share-inbox';
 const CORE_ASSETS = [
   './',
@@ -10,6 +10,8 @@ const CORE_ASSETS = [
   './pwa-512x512.png',
   './apple-touch-icon.png',
 ];
+
+const IMMUTABLE_ASSET_RE = /\/assets\/.+\.(?:js|mjs|css|woff2?|ttf|png|svg|wasm)$/i;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -66,7 +68,13 @@ self.addEventListener('fetch', (event) => {
           await shareCache.put(
             './__shared_meta.json',
             new Response(
-              JSON.stringify({ title, text, url: sharedUrl, files: metaFiles }),
+              JSON.stringify({
+                title,
+                text,
+                url: sharedUrl,
+                fileCount: metaFiles.length,
+                files: metaFiles,
+              }),
               { headers: { 'Content-Type': 'application/json' } }
             )
           );
@@ -82,6 +90,24 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return;
 
+  // Cache-First for Vite content-hashed immutable assets (especially 1.3MB pdf.worker.min.mjs!)
+  // NEVER return index.html on failure, otherwise Module Workers silently hang or throw!
+  if (IMMUTABLE_ASSET_RE.test(url.pathname)) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(event.request);
+        if (cached) return cached;
+        const response = await fetch(event.request);
+        if (response.ok) {
+          cache.put(event.request, response.clone());
+        }
+        return response;
+      })
+    );
+    return;
+  }
+
+  // Network-First for HTML / manifest / icons, falling back to index.html ONLY for navigations
   event.respondWith(
     fetch(event.request)
       .then((response) => {
@@ -91,6 +117,13 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('./index.html')))
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          return caches.match('./index.html');
+        }
+        return Response.error();
+      })
   );
 });

@@ -85,6 +85,7 @@ interface LoadedMediaEntry {
   mimeType: string;
   sizeBytes: number;
   blob: Blob;
+  data?: ArrayBuffer;
   url: string;
 }
 
@@ -185,6 +186,7 @@ export function ItemDetail({
             mimeType: rec.mimeType,
             sizeBytes: rec.sizeBytes,
             blob: rec.blob,
+            data: rec.data,
             url,
           };
         });
@@ -226,6 +228,8 @@ export function ItemDetail({
       active = false;
     };
   }, [item.id]);
+
+  const isMediaLoading = loadedMedia.itemId !== item.id;
 
   const itemMediaBlobs = useMemo(
     () => (loadedMedia.itemId === item.id ? loadedMedia.entries : []),
@@ -293,10 +297,16 @@ export function ItemDetail({
   );
 
   const hasPdfOrImages = pdfEntries.length > 0 || imageAttachments.length > 0;
-  const isBlankNotebook = !hasPdfOrImages && !item.rawContent.trim() && audioEntries.length === 0 && otherDocEntries.length === 0;
+  const hasVisualSource =
+    hasPdfOrImages || item.sourceType === 'pdf' || item.sourceType === 'image';
+  const isBlankNotebook =
+    !hasVisualSource &&
+    !item.rawContent.trim() &&
+    audioEntries.length === 0 &&
+    otherDocEntries.length === 0;
 
   // Always default to 'source' (the Notes+ PDF/image/paper canvas) when visual media exists, or first output if organized text
-  const defaultTab = hasPdfOrImages || outputs.length === 0 ? 'source' : outputs[0].id;
+  const defaultTab = hasVisualSource || outputs.length === 0 ? 'source' : outputs[0].id;
   const activeTab =
     tabPref && tabPref.itemId === item.id && tabPref.outputCount === outputs.length
       ? tabPref.tab
@@ -798,6 +808,7 @@ export function ItemDetail({
                 <PdfAnnotator
                   key={pdf.id}
                   blob={pdf.blob}
+                  data={pdf.data}
                   fileName={pdf.name}
                   sizeBytes={pdf.sizeBytes}
                   downloadUrl={pdf.url}
@@ -809,6 +820,17 @@ export function ItemDetail({
                   onDeleteInsertedPage={(pgId) => void handleDeleteInsertedPage(pgId)}
                 />
               ))}
+
+              {/* Subtle loading state while reading PDF/audio/doc binary from IndexedDB */}
+              {isMediaLoading &&
+                (item.sourceType === 'pdf' ||
+                  item.sourceType === 'document' ||
+                  item.sourceType === 'audio') && (
+                  <div className="pdf-loading-box" style={{ minHeight: 160 }}>
+                    <Loader2 size={18} className="spin" />
+                    <span>正在读取本地附件…</span>
+                  </div>
+                )}
 
               {/* 2. Single / Multi-Image Continuous Notes+ Stack (with PNG export & inserted derivation pages) */}
               {imageAttachments.length > 0 && (
@@ -966,7 +988,8 @@ export function ItemDetail({
               ))}
 
               {/* Sync fallback banner if PDF/Doc was uploaded on another device */}
-              {pdfEntries.length === 0 &&
+              {!isMediaLoading &&
+                pdfEntries.length === 0 &&
                 otherDocEntries.length === 0 &&
                 audioEntries.length === 0 &&
                 (item.sourceType === 'pdf' || item.sourceType === 'document' || item.sourceType === 'audio') &&
@@ -1032,7 +1055,7 @@ export function ItemDetail({
               )}
 
               {/* 6. Directly Annotatable Paper Sheet for Imported Text / Word / PPT / Web Articles */}
-              {!hasPdfOrImages && item.rawContent.trim() && (
+              {!hasVisualSource && item.rawContent.trim() && (
                 <div className="np-page-sheet is-text-paper">
                   <InkPageOverlay
                     targetKey="doc:text-paper"
@@ -1050,7 +1073,7 @@ export function ItemDetail({
               )}
 
               {/* 7. Quiet collapsible extracted text drawer under PDFs/images */}
-              {hasPdfOrImages && item.rawContent.trim() && (
+              {hasVisualSource && item.rawContent.trim() && (
                 <details className="sync-guide" style={{ marginTop: 14 }}>
                   <summary>查看提取的纯文本（{item.rawContent.length.toLocaleString()} 字，供复制与 AI 整理）</summary>
                   <div style={{ marginTop: 10 }}>

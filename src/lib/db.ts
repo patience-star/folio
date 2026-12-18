@@ -166,13 +166,92 @@ export async function initializeDatabase(): Promise<void> {
   }
 }
 
+type StoredMediaBlobRecord = Omit<MediaBlobRecord, 'blob'> & {
+  blob?: Blob;
+  data?: ArrayBuffer;
+};
+
 export async function saveMediaBlobs(records: MediaBlobRecord[]): Promise<void> {
   if (!records.length) return;
-  await db.mediaBlobs.bulkPut(records);
+  // Convert Blob/File to pure ArrayBuffer before IndexedDB transaction so iOS/iPadOS Safari
+  // WebKit never throws "UnknownError: Error preparing Blob/File data to be stored in object store".
+  const storable: StoredMediaBlobRecord[] = await Promise.all(
+    records.map(async (rec) => {
+      const data =
+        rec.data instanceof ArrayBuffer
+          ? rec.data
+          : rec.blob
+            ? await rec.blob.arrayBuffer()
+            : new ArrayBuffer(0);
+      return {
+        id: rec.id,
+        itemId: rec.itemId,
+        name: rec.name,
+        mimeType: rec.mimeType || rec.blob?.type || 'application/octet-stream',
+        sizeBytes: rec.sizeBytes || data.byteLength,
+        data,
+        createdAt: rec.createdAt,
+      };
+    })
+  );
+
+  try {
+    await db.mediaBlobs.bulkPut(storable as unknown as MediaBlobRecord[]);
+  } catch (err) {
+    if (err instanceof Error && /quota/i.test(err.name + err.message)) {
+      throw new Error('浏览器本地存储空间不足，请清理部分旧大附件后重试。');
+    }
+    throw err;
+  }
 }
 
 export async function getMediaBlobsForItem(itemId: string): Promise<MediaBlobRecord[]> {
-  return db.mediaBlobs.where('itemId').equals(itemId).toArray();
+  const raw = (await db.mediaBlobs
+    .where('itemId')
+    .equals(itemId)
+    .toArray()) as unknown as StoredMediaBlobRecord[];
+
+  const normalized: MediaBlobRecord[] = [];
+  for (const rec of raw) {
+    const mime = rec.mimeType || 'application/octet-stream';
+    if (rec.data instanceof ArrayBuffer) {
+      normalized.push({
+        id: rec.id,
+        itemId: rec.itemId,
+        name: rec.name,
+        mimeType: mime,
+        sizeBytes: rec.sizeBytes || rec.data.byteLength,
+        data: rec.data,
+        blob: new Blob([rec.data], { type: mime }),
+        createdAt: rec.createdAt,
+      });
+    } else if (ArrayBuffer.isView(rec.data)) {
+      const view = rec.data as Uint8Array;
+      const copy = new ArrayBuffer(view.byteLength);
+      new Uint8Array(copy).set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+      normalized.push({
+        id: rec.id,
+        itemId: rec.itemId,
+        name: rec.name,
+        mimeType: mime,
+        sizeBytes: rec.sizeBytes || copy.byteLength,
+        data: copy,
+        blob: new Blob([copy], { type: mime }),
+        createdAt: rec.createdAt,
+      });
+    } else if (rec.blob instanceof Blob) {
+      normalized.push({
+        id: rec.id,
+        itemId: rec.itemId,
+        name: rec.name,
+        mimeType: mime,
+        sizeBytes: rec.sizeBytes || rec.blob.size,
+        blob: rec.blob,
+        createdAt: rec.createdAt,
+      });
+    }
+  }
+  return normalized;
 }
 
 export async function getAnnotationsForItem(itemId: string): Promise<AnnotationLayer[]> {

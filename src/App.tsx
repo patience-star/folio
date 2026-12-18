@@ -52,6 +52,7 @@ import {
 } from './lib/ai';
 import { calculateSM2 } from './lib/sm2';
 import { runCloudSync } from './lib/sync';
+import { prewarmPdfEngine } from './lib/pdfLoader';
 import {
   ensureInitialSampleIfEmpty,
   importCuratedSampleHandout,
@@ -204,11 +205,15 @@ export function App() {
   useEffect(() => {
     let active = true;
     initializeDatabase()
-      .then(() => ensureInitialSampleIfEmpty())
+      .then(() => ensureInitialSampleIfEmpty().catch(() => false))
       .then(() => refreshAll())
-      .then(() => {
+      .catch(() => {
+        // Never leave the app permanently stuck on the splash screen
+      })
+      .finally(() => {
         if (!active) return;
         setReady(true);
+        prewarmPdfEngine();
         const initialSync = loadSyncSettings();
         if (initialSync.autoSync && initialSync.provider !== 'none') {
           void handleRunSync(initialSync, true);
@@ -253,9 +258,10 @@ export function App() {
             text?: string;
             url?: string;
             fileCount?: number;
+            files?: Array<{ key?: string; name?: string; type?: string }>;
           };
           const sharedFiles: File[] = [];
-          const count = meta.fileCount || 0;
+          const count = meta.fileCount ?? meta.files?.length ?? 0;
           for (let i = 0; i < count; i++) {
             const key = `./__shared_file_${i}`;
             const fResp = await cache.match(key);

@@ -4,10 +4,12 @@ import {
   ChevronRight,
   Download,
   Eraser,
+  ExternalLink,
   FilePlus2,
   FileText,
   ImageDown,
   Loader2,
+  RotateCw,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -21,20 +23,12 @@ import type {
 } from '../types';
 import { exportAnnotatedPageToPng, type InkToolbarState } from '../lib/ink';
 import { formatFileSize } from '../lib/media';
+import {
+  loadPdfDocument,
+  type PdfDocLike,
+  type PdfRenderTaskLike,
+} from '../lib/pdfLoader';
 import { InkPageOverlay } from './InkPageOverlay';
-
-interface PdfDocLike {
-  numPages: number;
-  getPage: (pageNumber: number) => Promise<{
-    getViewport: (opts: { scale: number }) => { width: number; height: number };
-    render: (opts: {
-      canvasContext: CanvasRenderingContext2D;
-      viewport: { width: number; height: number };
-      canvas: HTMLCanvasElement;
-    }) => { promise: Promise<void>; cancel: () => void };
-  }>;
-  destroy?: () => Promise<void>;
-}
 
 interface PdfPageCanvasProps {
   pdfDoc: PdfDocLike;
@@ -69,10 +63,16 @@ function PdfPageCard({
 }: PdfPageCanvasProps) {
   const [visible, setVisible] = useState(pageNumber <= 3);
   const [rendered, setRendered] = useState(false);
+  const [pageError, setPageError] = useState('');
+  const [retrySeq, setRetrySeq] = useState(0);
   const [insertMenuOpen, setInsertMenuOpen] = useState(false);
 
   const cardRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Serialize render tasks per canvas so ResizeObserver / zoom NEVER triggers
+  // "Cannot use the same canvas during multiple render() operations" in PDF.js.
+  const activeRenderTaskRef = useRef<PdfRenderTaskLike | null>(null);
+  const renderQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     registerPageEl(pageNumber, cardRef.current);
@@ -113,56 +113,78 @@ function PdfPageCard({
   }, [pageNumber, onBecomeVisiblePage]);
 
   useEffect(() => {
-    if (!visible || !canvasRef.current) return;
+    if (!visible) return;
     let cancelled = false;
-    let renderTask: { promise: Promise<void>; cancel: () => void } | null = null;
 
-    Promise.resolve().then(async () => {
-      if (cancelled || !canvasRef.current) return;
+    // Cancel any in-flight render on this canvas before queuing the new render
+    if (activeRenderTaskRef.current) {
       try {
-        const page = await pdfDoc.getPage(pageNumber);
-        if (cancelled || !canvasRef.current) return;
-
-        const baseViewport = page.getViewport({ scale: 1 });
-        const fitScale = Math.min(2.2, Math.max(260, targetWidth) / baseViewport.width);
-        const displayScale = fitScale * zoom;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-        const cssViewport = page.getViewport({ scale: displayScale });
-        const renderViewport = page.getViewport({ scale: displayScale * dpr });
-
-        const canvas = canvasRef.current;
-        canvas.width = Math.round(renderViewport.width);
-        canvas.height = Math.round(renderViewport.height);
-        canvas.style.width = `${Math.round(cssViewport.width)}px`;
-        canvas.style.height = `${Math.round(cssViewport.height)}px`;
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        renderTask = page.render({
-          canvasContext: ctx,
-          viewport: renderViewport,
-          canvas,
-        });
-        await renderTask.promise;
-        if (!cancelled) setRendered(true);
+        activeRenderTaskRef.current.cancel();
       } catch {
-        // ignore cancellation on rapid zoom
+        // ignore cancel error
       }
-    });
+    }
+
+    const run = renderQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        if (cancelled || !canvasRef.current) return;
+        try {
+          setPageError('');
+          const page = await pdfDoc.getPage(pageNumber);
+          if (cancelled || !canvasRef.current) return;
+
+          const baseViewport = page.getViewport({ scale: 1 });
+          const fitScale = Math.min(2.2, Math.max(260, targetWidth) / baseViewport.width);
+          const displayScale = fitScale * zoom;
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+          const cssViewport = page.getViewport({ scale: displayScale });
+          const renderViewport = page.getViewport({ scale: displayScale * dpr });
+
+          const canvas = canvasRef.current;
+          canvas.width = Math.round(renderViewport.width);
+          canvas.height = Math.round(renderViewport.height);
+          canvas.style.width = `${Math.round(cssViewport.width)}px`;
+          canvas.style.height = `${Math.round(cssViewport.height)}px`;
+
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+
+          const task = page.render({
+            canvasContext: ctx,
+            viewport: renderViewport,
+            canvas,
+          });
+          activeRenderTaskRef.current = task;
+          await task.promise;
+          if (!cancelled) {
+            setRendered(true);
+            setPageError('');
+          }
+        } catch (err) {
+          if (cancelled) return;
+          const name = (err as { name?: string })?.name || '';
+          if (name === 'RenderingCancelledException') return;
+          setPageError('本页渲染受阻，点此重试');
+        } finally {
+          activeRenderTaskRef.current = null;
+        }
+      });
+
+    renderQueueRef.current = run;
 
     return () => {
       cancelled = true;
-      if (renderTask) {
+      if (activeRenderTaskRef.current) {
         try {
-          renderTask.cancel();
+          activeRenderTaskRef.current.cancel();
         } catch {
           // ignore
         }
       }
     };
-  }, [pdfDoc, pageNumber, targetWidth, zoom, visible]);
+  }, [pdfDoc, pageNumber, targetWidth, zoom, visible, retrySeq]);
 
   const targetKey = `pdf:page-${pageNumber}`;
   const strokes = layer?.strokes || [];
@@ -186,8 +208,22 @@ function PdfPageCard({
             <canvas ref={canvasRef} className="pdf-page-canvas" />
             {!rendered && (
               <div className="pdf-page-placeholder">
-                <Loader2 size={18} className="spin" />
-                <span>第 {pageNumber} 页</span>
+                {pageError ? (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    style={{ minHeight: 34, padding: '0 12px', fontSize: 12.5 }}
+                    onClick={() => setRetrySeq((n) => n + 1)}
+                  >
+                    <RotateCw size={13} />
+                    <span>{pageError}</span>
+                  </button>
+                ) : (
+                  <>
+                    <Loader2 size={18} className="spin" />
+                    <span>第 {pageNumber} 页</span>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -281,6 +317,7 @@ function PdfPageCard({
 
 interface PdfAnnotatorProps {
   blob: Blob;
+  data?: ArrayBuffer;
   fileName: string;
   sizeBytes: number;
   downloadUrl: string;
@@ -298,12 +335,14 @@ interface PdfAnnotatorProps {
 
 /**
  * Notes+ (笔记+) style continuous vertical multi-page PDF workspace:
- * - Renders all PDF pages smoothly in a continuous paper stack (lazy via IntersectionObserver)
+ * - Uses resilient legacy PDF.js loader with automatic in-thread worker fallback
+ * - Serializes per-page canvas rendering so rapid resizes/zooms never lock up
  * - Live active page tracker + quick jump pager (上一页 / 第 X / N 页 / 下一页)
  * - Supports exporting any annotated page as high-DPI PNG, clearing a single page, and inserting lined/dotted/grid/blank note pages
  */
 export function PdfAnnotator({
   blob,
+  data,
   fileName,
   sizeBytes,
   downloadUrl,
@@ -314,13 +353,24 @@ export function PdfAnnotator({
   onInsertPage,
   onDeleteInsertedPage,
 }: PdfAnnotatorProps) {
-  const [pdfDoc, setPdfDoc] = useState<PdfDocLike | null>(null);
-  const [numPages, setNumPages] = useState(0);
+  const [docState, setDocState] = useState<{
+    key: string;
+    doc: PdfDocLike | null;
+    numPages: number;
+    error: string;
+  }>({ key: '', doc: null, numPages: 0, error: '' });
   const [activePage, setActivePage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [stageWidth, setStageWidth] = useState(760);
-  const [loadingDoc, setLoadingDoc] = useState(true);
-  const [error, setError] = useState('');
+  const [loadingStatus, setLoadingStatus] = useState('正在初始化 PDF 页面…');
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const currentDocKey = `${fileName}:${sizeBytes}:${downloadUrl}:${reloadNonce}`;
+  const isCurrent = docState.key === currentDocKey;
+  const pdfDoc = isCurrent ? docState.doc : null;
+  const numPages = isCurrent ? docState.numPages : 0;
+  const error = isCurrent ? docState.error : '';
+  const loadingDoc = !isCurrent;
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -343,13 +393,13 @@ export function PdfAnnotator({
     }
   };
 
-  // Track container width for crisp responsive page fitting
+  // Track container width for crisp responsive page fitting (ignore tiny sub-4px jitter)
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
     const measure = () => {
-      const w = Math.max(280, Math.min(920, el.clientWidth - 28));
-      setStageWidth(w);
+      const next = Math.max(280, Math.min(920, Math.round(el.clientWidth - 28)));
+      setStageWidth((prev) => (Math.abs(prev - next) >= 4 ? next : prev));
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -357,55 +407,57 @@ export function PdfAnnotator({
     return () => ro.disconnect();
   }, []);
 
-  // Load PDF document from IndexedDB Blob
+  // Load PDF document from IndexedDB ArrayBuffer / Blob via resilient loader
   useEffect(() => {
     let active = true;
-    let loadingTaskRef: { destroy?: () => Promise<void> } | null = null;
+    const controller = new AbortController();
     let loadedDoc: PdfDocLike | null = null;
 
     (async () => {
       try {
-        const buffer = await blob.arrayBuffer();
-        const pdfjsLib = await import('pdfjs-dist');
-        pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-          'pdfjs-dist/build/pdf.worker.min.mjs',
-          import.meta.url
-        ).toString();
-
-        const task = pdfjsLib.getDocument({ data: buffer.slice(0) });
-        loadingTaskRef = task as unknown as { destroy?: () => Promise<void> };
-        const doc = (await task.promise) as unknown as PdfDocLike;
+        const buffer = data instanceof ArrayBuffer ? data : await blob.arrayBuffer();
+        if (!active) return;
+        const doc = await loadPdfDocument(buffer, {
+          timeoutMs: 15000,
+          signal: controller.signal,
+          onStatus: (msg) => {
+            if (active) setLoadingStatus(msg);
+          },
+        });
         if (!active) {
           if (typeof doc.destroy === 'function') void doc.destroy();
           return;
         }
         loadedDoc = doc;
-        setPdfDoc(doc);
-        setNumPages(doc.numPages);
+        setDocState({ key: currentDocKey, doc, numPages: doc.numPages, error: '' });
         setActivePage(1);
-        setError('');
       } catch (err) {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'PDF 加载失败，可点击右侧下载原件查看。');
+        if (active && !controller.signal.aborted) {
+          setDocState({
+            key: currentDocKey,
+            doc: null,
+            numPages: 0,
+            error:
+              err instanceof Error
+                ? err.message
+                : 'PDF 加载失败，可点击重试或直接用浏览器打开原件查看。',
+          });
         }
-      } finally {
-        if (active) setLoadingDoc(false);
       }
     })();
 
     return () => {
       active = false;
+      controller.abort();
       try {
         if (loadedDoc && typeof loadedDoc.destroy === 'function') {
           void loadedDoc.destroy();
-        } else if (loadingTaskRef && typeof loadingTaskRef.destroy === 'function') {
-          void loadingTaskRef.destroy();
         }
       } catch {
         // ignore cleanup errors
       }
     };
-  }, [blob]);
+  }, [blob, data, currentDocKey]);
 
   const pageNumbers = Array.from({ length: numPages }, (_, i) => i + 1);
   const baseName = fileName.replace(/\.pdf$/i, '').slice(0, 32);
@@ -485,16 +537,44 @@ export function PdfAnnotator({
         </div>
       </div>
 
-      {error && <div className="notice-banner error">{error}</div>}
+      {error && (
+        <div
+          className="notice-banner error"
+          style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}
+        >
+          <div>{error}</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button
+              type="button"
+              className="secondary-btn"
+              style={{ minHeight: 32, padding: '0 12px', fontSize: 12.5 }}
+              onClick={() => setReloadNonce((n) => n + 1)}
+            >
+              <RotateCw size={13} />
+              <span>重试加载</span>
+            </button>
+            <a
+              href={downloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="secondary-btn"
+              style={{ minHeight: 32, padding: '0 12px', fontSize: 12.5 }}
+            >
+              <ExternalLink size={13} />
+              <span>用浏览器直接打开原件</span>
+            </a>
+          </div>
+        </div>
+      )}
 
       {/* Continuous Vertical Paper Stack (Notes+ Style) */}
       <div className="np-paper-stream" ref={viewportRef}>
-        {loadingDoc || !pdfDoc ? (
+        {loadingDoc ? (
           <div className="pdf-loading-box">
             <Loader2 size={20} className="spin" />
-            <span>正在加载 PDF 页面…</span>
+            <span>{loadingStatus}</span>
           </div>
-        ) : (
+        ) : !pdfDoc ? null : (
           pageNumbers.map((pageNum) => {
             const extraAfter = insertedPages.filter((p) => p.afterPdfPage === pageNum);
             return (

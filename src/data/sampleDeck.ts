@@ -609,6 +609,7 @@ export async function importCuratedSampleHandout(): Promise<StudyItem> {
     },
   ];
 
+  const pdfBuffer = await pdfBlob.arrayBuffer();
   await db.items.put(sampleItem);
   await saveMediaBlobs([
     {
@@ -616,8 +617,9 @@ export async function importCuratedSampleHandout(): Promise<StudyItem> {
       itemId: SAMPLE_ITEM_ID,
       name: sampleItem.mediaFileName!,
       mimeType: 'application/pdf',
-      sizeBytes: pdfBlob.size,
+      sizeBytes: pdfBuffer.byteLength,
       blob: pdfBlob,
+      data: pdfBuffer,
       createdAt: now,
     },
   ]);
@@ -631,10 +633,33 @@ export async function importCuratedSampleHandout(): Promise<StudyItem> {
 }
 
 /**
- * Automatically seed the curated sample PDF handout once if the user's library is empty.
+ * Automatically seed the curated sample PDF handout once if the user's library is empty,
+ * and self-heal if an older WebKit session saved the sample metadata without its PDF binary.
  * Once deleted by the user, it will never reappear automatically unless re-imported from Settings.
  */
 export async function ensureInitialSampleIfEmpty(): Promise<boolean> {
+  const existingSample = await db.items.get(SAMPLE_ITEM_ID);
+  if (existingSample) {
+    const existingBlobs = await db.mediaBlobs.where('itemId').equals(SAMPLE_ITEM_ID).count();
+    if (existingBlobs === 0) {
+      const pdfBlob = renderSampleCalculusPdf();
+      const pdfBuffer = await pdfBlob.arrayBuffer();
+      await saveMediaBlobs([
+        {
+          id: 'sample-blob-calculus-pdf',
+          itemId: SAMPLE_ITEM_ID,
+          name: existingSample.mediaFileName || '高等数学04-微分中值定理与泰勒展开.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: pdfBuffer.byteLength,
+          blob: pdfBlob,
+          data: pdfBuffer,
+          createdAt: Date.now(),
+        },
+      ]);
+      return true;
+    }
+  }
+
   if (localStorage.getItem(SAMPLE_SEEDED_FLAG)) return false;
   const count = await db.items.count();
   if (count > 0) {
